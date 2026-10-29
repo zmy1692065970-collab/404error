@@ -1,0 +1,69 @@
+@startuml SD-01-order-transaction
+' 图 SD-01 时序图：下单与线下交付确认
+' 关联：UC-01-12～UC-01-17、IF-01、IF-04、BR-06～BR-09
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam SequenceLifeLineBackgroundColor #EBF8FF
+skinparam SequenceGroupBackgroundColor #F7FAFC
+
+title <size:18><b>图 SD-01 下单与线下交付确认 · 时序图</b></size>\n<size:12>关联：UC-01-12～UC-01-17、BR-06～BR-09、IF-01、IF-04</size>
+
+actor "学生（买家）" as B
+participant "交易服务\n（平台）" as TS
+participant "统一身份认证\n（外部）" as IDP
+participant "消息通知通道\n（外部）" as MSG
+actor "学生（卖家）" as S
+
+== 1. 下单前身份与状态校验 ==
+B -> TS : 提交“我要购买”（商品编号）
+TS -> IDP : IF-01 校验买家身份票据与在校状态
+IDP --> TS : 返回身份有效、账号状态=正常
+TS -> TS : 校验 BR-06 买家≠发布者、BR-08 商品状态=已上架
+alt 校验不通过
+  TS --> B : 拒绝创建订单，返回失败原因
+  TS -> TS : 商品状态保持“已上架”（SMI-01-ST-06 不成立）
+else 校验通过
+  TS -> TS : 创建订单，状态=待卖家确认（SMO-01-ST-14）
+  TS -> TS : 商品状态 已上架→已被预订（SMI-01-ST-06）
+  TS -> MSG : IF-04 通知卖家有新订单
+  MSG --> S : 站内信/微信服务号推送
+end
+
+== 2. 卖家确认与交付约定 ==
+S -> TS : 接受订单并填写约定交付时间与地点
+TS -> TS : 订单状态 待卖家确认→待交付（SMO-01-ST-15）
+TS -> MSG : 通知买家交付约定
+MSG --> B : 推送交付时间与地点
+TS --> S : 返回确认成功
+
+== 3. 线下交付（系统外物理过程） ==
+note over B, S
+  **系统边界外**：当面验货与货款支付（现金/校园卡面对面转账）由双方线下完成，
+  平台不参与资金清分，也不承担物流承运。系统仅记录交付事实。
+end note
+B -> S : 线下见面、验货并支付货款
+S -> TS : 登记交付记录（时间、地点、凭证图片）
+TS -> TS : 交付记录写入，等待买家确认
+
+== 4. 买家确认收货与状态联动 ==
+B -> TS : 确认收货
+TS -> TS : 订单状态 待交付→已完成（SMO-01-ST-19）
+TS -> TS : 商品状态 已被预订→已售出（SMI-01-ST-09）
+TS -> TS : 开启双向评价入口（BR-09，7×24 小时内）
+TS -> MSG : 通知双方交易完成并可评价
+MSG --> B : 推送“请评价本次交易”
+MSG --> S : 推送“请评价本次交易”
+TS --> B : 返回交易完成
+
+== 5. 异常分支：买家拒绝验收 ==
+alt 买家验收不通过
+  B -> TS : 发起退货申请并填写理由
+  TS -> TS : 订单状态 待交付→退货中（SMO-01-ST-21）
+  S -> TS : 卖家拒绝退货
+  TS -> TS : 订单状态 退货中→纠纷中（SMO-01-ST-23）
+  TS -> TS : 生成纠纷工单，冻结评价入口，转校园纠纷处理方
+  TS --> B : 返回“已转人工处理”
+end
+@enduml

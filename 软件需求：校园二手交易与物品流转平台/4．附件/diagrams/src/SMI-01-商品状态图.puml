@@ -1,0 +1,54 @@
+@startuml SMI-01-item-state
+' 图 SMI-01 状态图：商品
+' 关联：UC-01-05/06/07/12/16、BR-01～BR-05、BR-15、SMI-01
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam StateBackgroundColor #EBF8FF
+skinparam StateBorderColor #2B6CB0
+
+title <size:18><b>图 SMI-01 商品生命周期状态图</b></size>\n<size:12>建模对象：商品（Item）　关联：SMI-01-ST-01～ST-13、UC-01-05/06/07/12/16/23</size>
+
+[*] --> 草稿 : ST-01 卖家新建商品但未提交
+
+state "草稿" as S1
+state "待审核" as S2
+state "已驳回" as S3
+state "已上架" as S4
+state "已被预订" as S5
+state "已售出" as S6
+state "已下架" as S7
+state "已冻结" as S8
+
+S1 --> S2 : ST-02 卖家提交审核
+S2 --> S3 : ST-04 审核不通过
+S2 --> S4 : ST-03 审核通过
+S3 --> S2 : ST-05 卖家修改后重新提交
+S4 --> S5 : ST-06 买家创建订单
+S4 --> S7 : ST-07 卖家主动下架
+S5 --> S4 : ST-08 订单取消或卖家拒绝
+S5 --> S6 : ST-09 买家确认收货
+S7 --> S2 : ST-10 卖家修改后重新提交审核
+S4 --> S8 : ST-11 管理员因违规冻结
+S5 --> S8 : ST-12 交易中违规被冻结
+S8 --> S4 : ST-13 申诉成立，解除冻结并恢复上架
+
+note right of S2
+  **ST-04 判定条件**：命中违禁类目、
+  图文不符、图片不清晰或重复发布（BR-05）。
+  失败处理：状态转为“已驳回”，保留驳回理由，
+  卖家可修改后重新提交（ST-05）。
+end note
+
+note bottom of S6
+  终态：不再允许编辑与重新上架；
+  同一物品仅允许生成一条“已售出”成交记录。
+end note
+
+note right of S8
+  冻结为**强制状态**，可由管理员 ST-11/ST-12 触发；
+  解除需经申诉核验（ST-13），
+  解除后回到“已上架”，不恢复原订单。
+end note
+@enduml

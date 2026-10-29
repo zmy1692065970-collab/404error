@@ -1,0 +1,102 @@
+@startuml TM-01-traceability
+' 图 TM-01 需求覆盖与追踪图（用户故事 → 用例 → 业务规则 → 状态转换 → 验收场景）
+' 关联：US-*、UC-*、BR-*、ST-*（SMI/SMO/SMRP/SMU）、AC-*
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #718096
+skinparam PackageBackgroundColor #F7FAFC
+left to right direction
+
+title <size:18><b>图 TM-01 需求覆盖与追踪图</b></size>\n<size:12>纵向追踪：业务目标 → 用户故事 → 用例 → 业务规则 / 状态转换 → 验收场景</size>
+
+package "业务目标" {
+  rectangle "BG-01 可信身份" as BG1 #FFF4E6
+  rectangle "BG-02 高效发布与检索" as BG2 #FFF4E6
+  rectangle "BG-03 规范流转与交付" as BG3 #FFF4E6
+  rectangle "BG-04 违规治理闭环" as BG4 #FFF4E6
+}
+
+package "用户故事" {
+  rectangle "US-01 校园身份认证" as US1
+  rectangle "US-02 发布并送审商品" as US2
+  rectangle "US-03 搜索与筛选" as US3
+  rectangle "US-04 收藏与咨询" as US4
+  rectangle "US-05 下单与确认" as US5
+  rectangle "US-06 线下交付记录" as US6
+  rectangle "US-07 互评" as US7
+  rectangle "US-08 举报与申诉" as US8
+  rectangle "US-09 审核与处置" as US9
+  rectangle "US-10 数据看板" as US10
+}
+
+package "用例" {
+  rectangle "UC-01-02\n校园身份认证" as C2
+  rectangle "UC-01-05\n发布商品" as C5
+  rectangle "UC-01-08/09\n搜索与筛选" as C89
+  rectangle "UC-01-10/11\n收藏与咨询" as C1011
+  rectangle "UC-01-12/13\n创建与确认订单" as C1213
+  rectangle "UC-01-15/16\n交付登记与确认" as C1516
+  rectangle "UC-01-18\n互评交易" as C18
+  rectangle "UC-01-19/20\n举报与申诉" as C1920
+  rectangle "UC-01-21/22/23\n审核与处置" as C2123
+  rectangle "UC-01-24\n统计看板" as C24
+}
+
+package "业务规则与状态转换" {
+  rectangle "BR-01～BR-05\n发布与审核规则\nSMI-01-ST-01～05" as BR15
+  rectangle "BR-06～BR-10\n交易与交付规则\nSMO-01-ST-14～25" as BR610
+  rectangle "BR-11～BR-14\n举报与处置规则\nSMRP-01-ST-26～35\nSMU-01-ST-36～43" as BR1114
+  rectangle "BR-15～BR-17\n检索、评价与统计规则" as BR1517
+}
+
+package "验收场景" {
+  rectangle "AC-01～AC-04\n身份与发布审核" as AC1
+  rectangle "AC-05～AC-08\n检索与咨询" as AC5
+  rectangle "AC-09～AC-13\n下单与交付" as AC9
+  rectangle "AC-14～AC-16\n评价" as AC14
+  rectangle "AC-17～AC-21\n举报、处置与申诉" as AC17
+  rectangle "AC-22～AC-24\n统计与性能" as AC22
+}
+
+BG1 --> US1
+BG1 --> US9
+BG2 --> US2
+BG2 --> US3
+BG2 --> US4
+BG3 --> US5
+BG3 --> US6
+BG3 --> US7
+BG4 --> US8
+BG4 --> US9
+BG1 --> US10
+BG4 --> US10
+
+US1 --> C2
+US2 --> C5
+US3 --> C89
+US4 --> C1011
+US5 --> C1213
+US6 --> C1516
+US7 --> C18
+US8 --> C1920
+US9 --> C2123
+US10 --> C24
+
+C5 --> BR15
+C1213 --> BR610
+C1516 --> BR610
+C1920 --> BR1114
+C2123 --> BR1114
+C89 --> BR1517
+C1011 --> BR1517
+C18 --> BR1517
+C24 --> BR1517
+
+BR15 --> AC1
+BR610 --> AC9
+BR1114 --> AC17
+BR1517 --> AC5
+BR1517 --> AC14
+BR1517 --> AC22
+@enduml

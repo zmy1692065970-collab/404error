@@ -1,0 +1,222 @@
+@startuml DCD-01-domain-class
+' 图 DCD-01 领域类图
+' 关联：术语表 GL-01..GL-nn、数据字典 DD-*
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam ClassBackgroundColor #EBF8FF
+skinparam ClassBorderColor #2B6CB0
+skinparam ClassAttributeIconSize 0
+skinparam nodesep 60
+skinparam ranksep 55
+
+title <size:18><b>图 DCD-01 校园二手交易与物品流转平台 · 领域类图</b></size>\n<size:12>关联：术语表 GL-01～GL-24、数据字典 DD-01～DD-21</size>
+
+package "账号与信用" {
+  class "用户账号\nUserAccount" as UA {
+    - 账号编号 : String {id}
+    - 学号 : String {unique}
+    - 昵称 : String
+    - 认证状态 : AuthState
+    - 账号状态 : AccountState
+    - 累计成交次数 : Integer
+    - 信用分 : Decimal
+    --
+    + 提交认证() : void
+    + 查询信用档案() : CreditProfile
+  }
+  class "认证申请\nVerification" as VER {
+    - 申请编号 : String {id}
+    - 真实姓名 : String
+    - 学院 : String
+    - 提交时间 : DateTime
+    - 审核状态 : VerifyState
+    --
+    + 校验校园身份() : Boolean
+  }
+  class "信用档案\nCreditProfile" as CP {
+    - 档案编号 : String {id}
+    - 好评数 : Integer
+    - 差评数 : Integer
+    - 违规次数 : Integer
+    - 平均评分 : Decimal
+  }
+}
+
+package "商品与检索" {
+  class "商品\nItem" as ITEM {
+    - 商品编号 : String {id}
+    - 标题 : String
+    - 描述 : Text
+    - 价格 : Decimal
+    - 成色 : ConditionLevel
+    - 交付方式 : DeliveryMode
+    - 商品状态 : ItemState
+    - 发布时间 : DateTime
+    --
+    + 提交审核() : void
+    + 上下架() : void
+    + 计算检索权重() : Decimal
+  }
+  class "商品图片\nItemImage" as IMG {
+    - 图片编号 : String {id}
+    - 存储地址 : String
+    - 排序号 : Integer
+  }
+  class "商品分类\nCategory" as CAT {
+    - 分类编号 : String {id}
+    - 分类名称 : String
+    - 是否敏感类目 : Boolean
+  }
+  class "收藏记录\nFavorite" as FAV {
+    - 收藏编号 : String {id}
+    - 收藏时间 : DateTime
+  }
+  class "搜索条件\nSearchCriteria" as SC {
+    - 关键词 : String
+    - 分类 : String
+    - 价格区间 : Range
+    - 成色 : ConditionLevel
+    - 仅看可当面自提 : Boolean
+  }
+  class "咨询会话\nConsultation" as CONS {
+    - 会话编号 : String {id}
+    - 创建时间 : DateTime
+    - 最后消息时间 : DateTime
+  }
+}
+
+package "交易与交付" {
+  class "订单\nOrder" as ORDER {
+    - 订单编号 : String {id}
+    - 订单状态 : OrderState
+    - 成交价格 : Decimal
+    - 交付方式 : DeliveryMode
+    - 约定交付时间 : DateTime
+    - 创建时间 : DateTime
+    --
+    + 创建订单() : void
+    + 卖家确认() : void
+    + 登记交付() : void
+    + 买家确认收货() : void
+    + 取消订单(原因) : void
+  }
+  class "交付记录\nHandoverRecord" as HR {
+    - 记录编号 : String {id}
+    - 交付方式 : DeliveryMode
+    - 实际交付时间 : DateTime
+    - 交付地点 : String
+    - 卖家登记 : Boolean
+    - 买家确认 : Boolean
+    - 凭证图片 : String
+  }
+  class "退货申请\nReturnRequest" as RR {
+    - 申请编号 : String {id}
+    - 申请理由 : Text
+    - 申请时间 : DateTime
+    - 处理状态 : ReturnState
+  }
+  class "纠纷工单\nDisputeTicket" as DT {
+    - 工单编号 : String {id}
+    - 争议要点 : Text
+    - 处理状态 : DisputeState
+    - 结案结论 : Text
+  }
+}
+
+package "评价与治理" {
+  class "评价\nReview" as REV {
+    - 评价编号 : String {id}
+    - 评分 : Integer {1..5}
+    - 评价内容 : Text
+    - 评价时间 : DateTime
+    - 是否匿名 : Boolean
+  }
+  class "举报单\nReport" as REP {
+    - 举报编号 : String {id}
+    - 举报类型 : ReportType
+    - 事实描述 : Text
+    - 证据附件 : String
+    - 举报状态 : ReportState
+    - 举报时间 : DateTime
+  }
+  class "申诉单\nAppeal" as APP {
+    - 申诉编号 : String {id}
+    - 申诉理由 : Text
+    - 申请时间 : DateTime
+    - 处理结果 : AppealState
+  }
+  class "处置记录\nSanctionRecord" as SAN {
+    - 处置编号 : String {id}
+    - 处置类型 : SanctionType
+    - 依据条目 : String
+    - 执行人 : String
+    - 执行时间 : DateTime
+    - 起止期限 : Period
+  }
+  class "审核记录\nAuditRecord" as AUD {
+    - 审核编号 : String {id}
+    - 审核对象类型 : String
+    - 审核结论 : AuditResult
+    - 驳回理由 : Text
+    - 审核人 : String
+    - 审核时间 : DateTime
+  }
+}
+
+package "通知与统计" {
+  class "通知消息\nNotification" as NOTI {
+    - 消息编号 : String {id}
+    - 消息类型 : NotifyType
+    - 内容摘要 : String
+    - 发送时间 : DateTime
+    - 已读标志 : Boolean
+  }
+  class "统计指标\nStatisticMetric" as SM {
+    - 指标编号 : String {id}
+    - 指标名称 : String
+    - 统计周期 : Period
+    - 指标值 : Decimal
+    - 生成时间 : DateTime
+  }
+}
+
+' ---------- 关联与聚合 ----------
+UA "1" -- "0..1" CP : 拥有 >
+UA "1" o-- "0..*" VER : 提交 >
+UA "1" o-- "0..*" ITEM : 发布 >
+UA "1" o-- "0..*" FAV : 收藏 >
+UA "1" o-- "0..*" NOTI : 接收 >
+ITEM "1" *-- "1..9" IMG : 包含图片 >
+ITEM "1" -- "1" CAT : 归属分类 >
+ITEM "1" o-- "0..*" FAV : 被收藏 >
+ITEM "1" o-- "0..*" CONS : 产生咨询 >
+ITEM "1" -- "0..*" ORDER : 对应订单 >
+ORDER "1" -- "0..1" HR : 对应交付记录 >
+ORDER "1" o-- "0..1" RR : 触发退货 >
+ORDER "1" o-- "0..1" DT : 升级为纠纷 >
+ORDER "1" -- "2" REV : 双方各一条评价 >
+UA "1" -- "0..*" REV : 撰写评价 >
+UA "1" -- "0..*" REP : 提交举报 >
+REP "1" -- "0..1" APP : 引发申诉 >
+REP "1" -- "0..1" SAN : 形成处置 >
+UA "1" -- "0..*" SAN : 被执行处置 >
+UA "1" o-- "0..*" AUD : 产生审核记录 >
+SM "0..*" ..> ITEM : 统计来源
+SM "0..*" ..> ORDER : 统计来源
+SM "0..*" ..> REP : 统计来源
+
+note top of ITEM
+  **关键约束（关联数据字典 DD-04）**
+  · 价格 0.10 ≤ 价格 ≤ 5000.00（BR-02，候选值待确认）
+  · 图片数量 1～9 张，单张 ≤ 5 MB
+  · 同一用户“已上架 + 已被预订”商品数 ≤ 20（BR-15，候选值待确认）
+end note
+
+note bottom of ORDER
+  **订单与商品状态联动**
+  下单 → 商品“已被预订”；取消/拒绝 → 商品“已上架”；
+  确认收货 → 商品“已售出”。详见 SMI-01、SMO-01 与状态转换说明表。
+end note
+@enduml

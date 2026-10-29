@@ -1,0 +1,242 @@
+@startuml UC-01-usecase-overview
+' 图 UC-01 用例总览图（功能域视图）
+' 关联：UC-01-01..UC-01-24、FR-01..FR-10、PM-01 角色权限矩阵
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam UsecaseBackgroundColor #EBF8FF
+skinparam UsecaseBorderColor #2B6CB0
+
+title <size:18><b>图 UC-01 校园二手交易与物品流转平台 · 用例总览图</b></size>\n<size:12>关联：UC-01-01～UC-01-24、FR-01～FR-10、角色权限矩阵 PM-01；各功能域明细见图 UC-01-A～UC-01-D</size>
+
+actor "访客学生\n（未通过认证）" as G
+actor "已认证学生\n（买家 / 卖家）" as S
+actor "商品审核员" as R
+actor "平台管理员" as A
+actor "定时器\n（系统时间）" as T
+
+rectangle "校园二手交易与物品流转平台" {
+  usecase "**账号与认证功能域**\nUC-01-01～UC-01-04\n（明细见图 UC-01-A）" as P1
+  usecase "**商品与检索功能域**\nUC-01-05～UC-01-11\n（明细见图 UC-01-B）" as P2
+  usecase "**交易与交付功能域**\nUC-01-12～UC-01-17\n（明细见图 UC-01-C）" as P3
+  usecase "**评价与治理功能域**\nUC-01-18～UC-01-24\n（明细见图 UC-01-D）" as P4
+}
+
+G --> P1
+G --> P2
+S --> P1
+S --> P2
+S --> P3
+S --> P4
+R --> P4
+A --> P1
+A --> P4
+T --> P2
+T --> P3
+
+note right of A
+  **参与者与权限要点**（详见 PM-01 角色权限矩阵）
+  · 访客学生：仅可注册、提交认证、浏览与搜索；
+  · 已认证学生：可发布、交易、评价、举报、申诉；
+  · 商品审核员：仅可审核商品与初核举报，不可修改价格、不可直接作出处置结论；
+  · 平台管理员：负责用户管理、违规处置与统计看板，处置动作须留痕；
+  · 定时器：触发订单超时自动取消、审核超时提醒、统计指标定时汇总。
+end note
+@enduml
+
+@startuml UC-01-A-account
+' 图 UC-01-A 用例图：账号与认证功能域
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam UsecaseBackgroundColor #EBF8FF
+skinparam UsecaseBorderColor #2B6CB0
+left to right direction
+
+title <size:16><b>图 UC-01-A 账号与认证功能域 · 用例图</b></size>\n<size:12>关联：UC-01-01～UC-01-04、FR-01、FR-02、BR-16、IF-01、SMU-01</size>
+
+actor "访客学生" as G
+actor "已认证学生" as S
+actor "统一身份认证系统\n（外部系统）" as IDP
+actor "平台管理员" as A
+
+rectangle "账号与认证功能域" {
+  usecase "UC-01-01 注册账号" as U1
+  usecase "UC-01-02 校园身份认证" as U2
+  usecase "UC-01-03 维护个人资料" as U3
+  usecase "UC-01-04 查看个人信用档案" as U4
+}
+
+G --> U1
+G --> U2
+S --> U3
+S --> U4
+S --> U2 : 重新认证
+A --> U4 : 抽查信用记录
+U2 --> IDP : IF-01 校验学号与在校状态
+U2 ..> U1 : <<include>>
+U3 ..> U2 : <<extend>>\n（未认证时引导认证）
+U4 ..> U2 : <<include>>
+
+note bottom of U2
+  **认证判定条件（SMU-01 ST-37 / ST-38 / ST-39）**
+  统一身份认证返回的学号、姓名、在校状态须与注册信息一致；
+  连续 3 次校验失败或材料不实，账号退回“未认证”状态。
+end note
+@enduml
+
+@startuml UC-01-B-item
+' 图 UC-01-B 用例图：商品与检索功能域
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam UsecaseBackgroundColor #EBF8FF
+skinparam UsecaseBorderColor #2B6CB0
+left to right direction
+
+title <size:16><b>图 UC-01-B 商品与检索功能域 · 用例图</b></size>\n<size:12>关联：UC-01-05～UC-01-11、FR-03～FR-05、BR-01～BR-05、BR-15、BR-17、SMI-01</size>
+
+actor "已认证学生\n（卖家）" as SELL
+actor "访客学生\n（仅可浏览）" as G
+actor "已认证学生\n（买家）" as BUY
+actor "定时器" as T
+
+rectangle "商品与检索功能域" {
+  usecase "UC-01-05 发布商品" as U5
+  usecase "UC-01-06 编辑 / 修改商品" as U6
+  usecase "UC-01-07 上架与下架商品" as U7
+  usecase "UC-01-08 关键词搜索商品" as U8
+  usecase "UC-01-09 分类与条件筛选" as U9
+  usecase "UC-01-10 收藏商品" as U10
+  usecase "UC-01-11 咨询卖家" as U11
+}
+
+SELL --> U5
+SELL --> U6
+SELL --> U7
+G --> U8
+G --> U9
+G --> U5 : <<extend>>\n（浏览中直接发起发布）
+BUY --> U8
+BUY --> U9
+BUY --> U10
+BUY --> U11
+T --> U7 : 定时处理到期或长期未售商品
+
+U5 ..> U6 : <<include>>\n（保存草稿）
+U9 ..> U8 : <<extend>>\n（在结果集上追加筛选条件）
+U11 ..> U10 : <<extend>>\n（咨询后收藏）
+
+note bottom of U5
+  **发布前置约束（BR-01～BR-05、BR-15）**
+  · 仅“已认证且账号状态正常”的用户可发布；
+  · 校验价格区间、图片数量与清晰度、违禁关键词初筛；
+  · 同一用户处于“已上架 + 已被预订”的商品数不超过 BR-15 上限（候选值待确认）；
+  · 提交后商品进入“待审核”状态（SMI-01-ST-02）。
+end note
+@enduml
+
+@startuml UC-01-C-order
+' 图 UC-01-C 用例图：交易与交付功能域
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam UsecaseBackgroundColor #F0FFF4
+skinparam UsecaseBorderColor #276749
+left to right direction
+
+title <size:16><b>图 UC-01-C 交易与交付功能域 · 用例图</b></size>\n<size:12>关联：UC-01-12～UC-01-17、FR-06、FR-07、BR-06～BR-10、SMO-01、SMI-01</size>
+
+actor "已认证学生（买家）" as B
+actor "已认证学生（卖家）" as S
+actor "定时器" as T
+actor "消息通知通道\n（外部系统）" as MSG
+
+rectangle "交易与交付功能域" {
+  usecase "UC-01-12 创建订单" as U12
+  usecase "UC-01-13 卖家确认订单" as U13
+  usecase "UC-01-14 取消订单" as U14
+  usecase "UC-01-15 登记线下交付记录" as U15
+  usecase "UC-01-16 双方确认收货" as U16
+  usecase "UC-01-17 查询订单" as U17
+}
+
+B --> U12
+B --> U14
+B --> U16
+B --> U17
+S --> U13
+S --> U14
+S --> U15
+S --> U16
+S --> U17
+T --> U14 : 超 24 小时未响应\n自动取消（BR-10）
+
+U12 ..> U13 : <<include>>
+U16 ..> U15 : <<include>>\n（须先完成交付登记）
+U12 ..> MSG : IF-04 通知卖家
+U15 ..> MSG : IF-04 通知买家
+
+note bottom of U12
+  **创建订单判定条件（BR-06～BR-08、SMO-01-ST-14）**
+  · 商品状态须为“已上架”，买家不得为该商品发布者本人；
+  · 买家账号须为“正常”且未处于限权期；
+  · 校验通过：订单置“待卖家确认”，商品联动为“已被预订”（SMI-01-ST-06）；
+  · 校验失败：拒绝创建订单，商品状态保持“已上架”，不生成有效订单记录。
+end note
+@enduml
+
+@startuml UC-01-D-governance
+' 图 UC-01-D 用例图：评价与治理功能域
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam UsecaseBackgroundColor #FFFAF0
+skinparam UsecaseBorderColor #975A16
+left to right direction
+
+title <size:16><b>图 UC-01-D 评价与治理功能域 · 用例图</b></size>\n<size:12>关联：UC-01-18～UC-01-24、FR-08～FR-10、BR-11～BR-14、SMRP-01、SMU-01</size>
+
+actor "已认证学生\n（交易双方）" as S
+actor "商品审核员" as R
+actor "平台管理员" as A
+actor "校园纠纷处理方\n（外部）" as DIS
+actor "定时器" as T
+
+rectangle "评价与治理功能域" {
+  usecase "UC-01-18 互评交易" as U18
+  usecase "UC-01-19 举报商品或用户" as U19
+  usecase "UC-01-20 提交申诉" as U20
+  usecase "UC-01-21 审核商品" as U21
+  usecase "UC-01-22 处理举报" as U22
+  usecase "UC-01-23 处置与封禁用户" as U23
+  usecase "UC-01-24 查看数据统计看板" as U24
+}
+
+S --> U18
+S --> U19
+S --> U20
+R --> U21
+R --> U22
+A --> U23
+A --> U24
+T --> U24 : 每日定时汇总统计指标
+
+U22 ..> U19 : <<include>>
+U23 ..> U22 : <<include>>\n（处置须基于举报或审核结论）
+U20 ..> U23 : <<extend>>\n（申诉成立时改判）
+U23 --> DIS : 涉诈骗类协同处置
+
+note bottom of U19
+  **举报与申诉判定条件（BR-11～BR-14、SMRP-01）**
+  · BR-11 举报人须已通过校园身份认证；举报人身份对被举报人保密；
+  · BR-12 同一被举报对象 24 小时内不可被同一举报人重复举报；
+  · BR-13 违规分级处置：警告 → 下架 → 限权 → 封禁；BR-14 申诉期限 7 日；
+  · 处置记录须完整留痕：操作人、时间、依据条目、前后状态。
+end note
+@enduml

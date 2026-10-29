@@ -1,0 +1,70 @@
+@startuml AD-01-publish-item
+' 图 AD-01 活动图：商品发布与审核（含异常路径）
+' 关联：UC-01-05、UC-01-21、BR-01～BR-05、SMI-01
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam ActivityBackgroundColor #EBF8FF
+skinparam ActivityBorderColor #2B6CB0
+skinparam ActivityDiamondBackgroundColor #FFF5F5
+
+title <size:18><b>图 AD-01 商品发布与审核流程 · 活动图（泳道）</b></size>\n<size:12>关联：UC-01-05、UC-01-21、BR-01～BR-05、SMI-01（状态“待审核”）</size>
+
+|学生（卖家）|
+start
+:进入“发布商品”页面;
+:填写商品信息\n（标题、分类、成色、价格、描述）;
+:上传实物图片;
+:选择交付方式\n（当面自提 / 校内约定地点）;
+if (必填项与图片格式是否合法？) then (否)
+  :页面内联提示错误字段;
+  :保留已填内容，不生成商品记录;
+  stop
+else (是)
+  :提交发布申请;
+endif
+
+|系统|
+:执行发布前置校验\n（BR-02 价格上下限、BR-03 图片数量与清晰度、BR-04 违禁关键词初筛）;
+if (是否命中违禁词或敏感类目？) then (是)
+  :标记风险等级 = 高;
+  :直接进入人工审核队列，不对外可见;
+else (否)
+  :标记风险等级 = 普通;
+  :进入人工审核队列;
+endif
+:置商品状态为“待审核”\n（SMI-01: 草稿 → 待审核）;
+:向卖家发送“已提交审核”通知（IF-04）;
+
+|商品审核员|
+:领取待审核任务;
+note right
+  **异常与边界处理**
+  · 审核超时（超过 24 小时未领取）触发提醒与升级；
+  · 图片上传失败可重试，草稿保留（SMI-01 保持“草稿”）；
+  · 同一卖家被驳回商品重复提交相同内容时提示并拒绝（BR-05）。
+end note
+:核对标题、类目、图片与描述\n是否与实物一致;
+if (审核结论？) then (通过)
+  |系统|
+  :置商品状态为“已上架”\n（SMI-01: 待审核 → 已上架）;
+  :写入审核留痕\n（审核人、时间、结论、理由）;
+  :通知卖家审核通过并对外开放检索;
+  stop
+else (不通过)
+  |系统|
+  :置商品状态为“已驳回”\n（SMI-01: 待审核 → 已驳回）;
+  :记录驳回理由并通知卖家;
+  |学生（卖家）|
+  :查看驳回理由;
+  if (是否修改后重新提交？) then (是)
+    :修改商品内容;
+    :重新提交，回到“待审核”;
+    stop
+  else (否)
+    :保留在“已驳回”;
+    stop
+  endif
+endif
+@enduml

@@ -1,0 +1,85 @@
+@startuml AD-03-report-handling
+' 图 AD-03 活动图：举报、核实与违规处置
+' 关联：UC-01-19、UC-01-20、UC-01-22、UC-01-23、BR-11～BR-14、SMRP-01、SMU-01
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam ActivityBackgroundColor #EBF8FF
+skinparam ActivityBorderColor #2B6CB0
+skinparam ActivityDiamondBackgroundColor #FFF5F5
+
+title <size:18><b>图 AD-03 举报与违规处置流程 · 活动图（泳道）</b></size>\n<size:12>关联：UC-01-19、UC-01-20、UC-01-22、UC-01-23、BR-11～BR-14、SMRP-01、SMU-01</size>
+
+|已认证学生|
+start
+:在商品详情页或用户主页点击“举报”;
+:选择举报类型\n（虚假信息 / 违禁物品 / 诈骗 / 骚扰 / 侵权）;
+:填写事实描述并上传证据截图;
+:提交举报;
+
+|系统|
+:校验举报前置条件\n（BR-11 举报人须已通过校园身份认证；BR-12 同一被举报对象 24 小时内不可重复举报）;
+note right
+  **异常与合规要点**
+  · 举报人身份对被举报人保密，仅管理员与审核员可见；
+  · 涉诈骗类举报须同步生成工单抄送校园纠纷处理方（人工通道）；
+  · 所有处置动作必须可追溯：操作人、时间、依据条目、前后状态。
+end note
+if (校验是否通过？) then (否)
+  :拒绝受理并说明原因;
+  stop
+else (是)
+  :生成举报单（状态 = 待受理）;
+  :向被举报人发送知情通知（不披露举报人身份）;
+endif
+
+|商品审核员|
+:领取举报单并做初核;
+if (证据是否足以判定？) then (不足以判定)
+  :标记“需补充材料”并通知举报人;
+  :举报单保持“待受理”，超期自动关闭;
+  stop
+else (足以判定)
+endif
+
+|平台管理员|
+:复核初核结论;
+if (违规是否成立？) then (不成立)
+  |系统|
+  :置举报单状态为“已驳回”\n（SMRP-01）;
+  :恢复被举报商品/账号的正常状态;
+  :通知双方结论;
+  stop
+else (成立)
+  |平台管理员|
+  :按 BR-13 违规分级确定处置措施\n（警告 / 下架商品 / 限制发布 / 封禁账号）;
+  |系统|
+  :执行处置\n（SMI-01 商品 → 已下架或已冻结；SMU-01 账号 → 已限权或已封禁）;
+  :置举报单状态为“已处置”\n（SMRP-01）;
+  :写入处置留痕并通知双方;
+endif
+
+|已认证学生（被处置人）|
+if (是否申诉？) then (是，且在 7 日内)
+  :提交申诉材料;
+  |平台管理员|
+  :复核申诉;
+  if (申诉是否成立？) then (成立)
+    |系统|
+    :撤销或减轻处置\n（SMI-01 已下架 → 已上架；SMU-01 已限权 → 正常）;
+    :置举报单状态为“申诉已受理并改判”;
+    :通知双方并归档;
+    stop
+  else (不成立)
+    |系统|
+    :维持原处置;
+    :置举报单状态为“处置生效”;
+    stop
+  endif
+else (否或超期)
+  |系统|
+  :处置生效并归档;
+  stop
+endif
+@enduml

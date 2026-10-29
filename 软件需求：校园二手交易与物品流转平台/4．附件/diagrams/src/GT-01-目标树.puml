@@ -1,0 +1,68 @@
+@startuml GT-01-goal-tree
+' 图 GT-01 校园二手交易与物品流转平台 目标树
+' 关联：BG-01..BG-05，SM-01..SM-06
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 160
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam rectangleBorderColor #2D3748
+skinparam rectangleBackgroundColor #EBF4FF
+skinparam rectangleFontStyle bold
+
+title <size:18><b>图 GT-01 校园二手交易与物品流转平台 · 目标树（业务目标分解）</b></size>\n<size:12>关联：BG-01～BG-05、SM-01～SM-06</size>
+
+rectangle "V：愿景\n让校园闲置物品在可信、便捷、可追溯的环境中高效流转" as V #FFF4E6
+
+rectangle "G1 建立可信的交易身份与环境\n（AND 分解）" as G1
+rectangle "G2 降低闲置物品发布与查找成本\n（AND 分解）" as G2
+rectangle "G3 规范物品流转过程与线下交付记录\n（AND 分解）" as G3
+rectangle "G4 形成可见、可约束的违规治理闭环\n（AND 分解）" as G4
+
+rectangle "G1.1 校园身份认证\n（OR：统一身份认证 / 学号+邮箱验证）" as G11
+rectangle "G1.2 商品发布前置审核" as G12
+rectangle "G1.3 交易双方实名与信用可见" as G13
+
+rectangle "G2.1 结构化商品发布表单" as G21
+rectangle "G2.2 分类浏览与关键词搜索" as G22
+rectangle "G2.3 收藏与降价提醒" as G23
+
+rectangle "G3.1 订单与交付方式约定" as G31
+rectangle "G3.2 线下交付记录与双方确认" as G32
+rectangle "G3.3 双向评价与信用累积" as G33
+
+rectangle "G4.1 举报与申诉受理" as G41
+rectangle "G4.2 违规分级处置\n（OR：警告 / 下架 / 限权 / 封禁）" as G42
+rectangle "G4.3 全过程留痕与统计" as G43
+
+V --> G1
+V --> G2
+V --> G3
+V --> G4
+G1 --> G11
+G1 --> G12
+G1 --> G13
+G2 --> G21
+G2 --> G22
+G2 --> G23
+G3 --> G31
+G3 --> G32
+G3 --> G33
+G4 --> G41
+G4 --> G42
+G4 --> G43
+
+note right of V
+  **成功指标（教学模拟候选值，见 SM 编号）**
+  SM-01 日均有效浏览→咨询转化率 ≥ 8%
+  SM-02 商品上架审核时长中位数 ≤ 4 小时
+  SM-03 有效商品成交率 ≥ 35%
+  SM-04 交易纠纷率 ≤ 2%
+  SM-05 违规商品处置及时率 ≥ 95%
+  SM-06 学期内活跃用户占在校生比 ≥ 20%
+end note
+
+note bottom of G1
+  **AND**：四个子目标全部达成，愿景才成立。
+  **OR**：G1.1、G4.2 存在多方案，需权衡客观条件与利弊。
+end note
+@enduml

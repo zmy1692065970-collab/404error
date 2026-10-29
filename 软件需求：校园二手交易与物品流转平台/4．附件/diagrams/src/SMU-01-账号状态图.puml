@@ -1,0 +1,40 @@
+@startuml SMU-01-account-state
+' 图 SMU-01 状态图：用户账号
+' 关联：UC-01-01～UC-01-04、UC-01-23、BR-13、BR-14
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam StateBackgroundColor #FAF5FF
+skinparam StateBorderColor #553C9A
+
+title <size:18><b>图 SMU-01 用户账号状态图</b></size>\n<size:12>建模对象：用户账号（UserAccount）　关联：SMU-01-ST-36～ST-43、UC-01-01/02/23</size>
+
+[*] --> 未认证 : ST-36 访客提交注册信息
+state "未认证" as U1
+state "认证审核中" as U2
+state "正常" as U3
+state "已限权" as U4
+state "已封禁" as U5
+
+U1 --> U2 : ST-37 提交校园身份认证材料
+U2 --> U3 : ST-38 统一身份认证校验通过
+U2 --> U1 : ST-39 校验失败或材料不实，退回未认证
+U3 --> U4 : ST-40 一般违规，限制发布/咨询（BR-13 二级）
+U3 --> U5 : ST-41 严重违规（诈骗、违禁品交易），直接封禁
+U4 --> U3 : ST-42 限权期满或申诉成立，恢复权限
+U4 --> U5 : ST-43 限权期内再次违规，升级为封禁
+
+note right of U2
+  **ST-38 判定条件**：统一身份认证返回的学号、
+  姓名、在校状态与注册信息一致（IF-01）。
+  失败处理：账号保持“认证审核中”并提示补充材料，
+  超过 3 个工作日自动退回“未认证”。
+end note
+
+note bottom of U5
+  **已封禁**为强制状态：账号不可登录交易相关功能，
+  在售商品全部下架并冻结，未完成订单进入异常处理；
+  解除封禁须由管理员人工复核（可关联申诉流程 SMRP-01）。
+end note
+@enduml

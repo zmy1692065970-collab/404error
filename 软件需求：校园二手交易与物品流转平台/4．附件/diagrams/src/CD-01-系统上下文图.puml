@@ -1,0 +1,49 @@
+@startuml CD-01-context
+' 图 CD-01 系统上下文图
+' 关联：SB-01..SB-04、IF-01..IF-05
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 165
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam PackageBackgroundColor #F7FAFC
+skinparam rectangleBackgroundColor #E6FFFA
+skinparam rectangleBorderColor #234E52
+
+title <size:18><b>图 CD-01 校园二手交易与物品流转平台 · 系统上下文图</b></size>\n<size:12>关联：SB-01～SB-04（边界）、IF-01～IF-05（外部接口）</size>
+
+actor "在校学生\n（买家 / 卖家）" as STU
+actor "平台管理员" as ADM
+actor "商品审核员\n（勤工助学岗）" as AUD
+actor "校园纠纷处理方\n（学工/保卫处）" as DIS
+
+rectangle "**校园二手交易与物品流转平台**\n\n【系统负责】\n· 用户注册、认证与信用档案\n· 商品发布、审核与检索\n· 收藏、咨询与订单\n· 线下交付记录与确认\n· 双向评价、举报与申诉\n· 违规处置与封禁\n· 数据统计与看板\n\n【非目标 / 暂缓】\n· 平台内在线支付与资金清分\n· 校内物流与快递代收\n· 跨校 / 社会用户开放交易\n· 二手物品质量鉴定与估价" as SYS #E6FFFA
+
+rectangle "统一身份认证系统\n（学校 CAS / OAuth2）" as IDP #EDF2F7
+rectangle "校园卡 / 一码通支付系统\n（仅线下当面转账）" as PAY #EDF2F7
+rectangle "对象存储服务\n（图片与附件）" as OSS #EDF2F7
+rectangle "消息通知通道\n（站内信 / 微信服务号 / 短信）" as MSG #EDF2F7
+rectangle "校园论坛 / 二手交易群\n（引流与转发）" as FORUM #EDF2F7
+
+STU --> SYS : 发布 / 搜索 / 下单 / 交付确认 / 评价 / 举报
+ADM --> SYS : 用户管理 / 违规处置 / 统计查询
+AUD --> SYS : 商品审核 / 举报初核
+DIS --> SYS : 调取交易与举报证据 / 处置反馈
+
+SYS --> IDP : IF-01 身份票据校验（学号、姓名、学院、在校状态）
+SYS --> PAY : IF-02 线下收款结果由双方手工登记（不发起支付）
+SYS --> OSS : IF-03 图片上传与访问（预签名 URL）
+SYS --> MSG : IF-04 审核结果、订单、交付、举报结果通知
+SYS --> FORUM : IF-05 商品分享链接（对外只读页）
+
+note bottom of SYS
+  **边界判定原则**
+  1. 凡涉及资金清分、物流承运的业务一律划出系统边界；
+  2. 身份事实以学校统一身份认证为准，平台不自建权威身份源；
+  3. 线下交付的物理过程不由系统执行，系统只负责约定、记录与双方确认。
+end note
+
+note right of FORUM
+  仅提供分享链接与只读页，
+  不建立双向数据同步（IF-05 为弱集成）。
+end note
+@enduml

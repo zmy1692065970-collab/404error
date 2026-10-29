@@ -1,0 +1,47 @@
+@startuml SMRP-01-report-state
+' 图 SMRP-01 状态图：举报单
+' 关联：UC-01-19、UC-01-20、UC-01-22、BR-11～BR-14
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam StateBackgroundColor #FFFAF0
+skinparam StateBorderColor #975A16
+
+title <size:18><b>图 SMRP-01 举报单状态图</b></size>\n<size:12>建模对象：举报单（Report）　关联：SMRP-01-ST-26～ST-35、UC-01-19/20/22</size>
+
+[*] --> 待受理 : ST-26 已认证学生提交举报
+state "待受理" as R1
+state "核实中" as R2
+state "已驳回" as R3
+state "已处置" as R4
+state "申诉复核中" as R5
+state "处置生效" as R6
+
+R1 --> R2 : ST-27 审核员领取举报单
+R1 --> R3 : ST-28 证据不足且举报人逾期未补充
+R2 --> R3 : ST-29 核实后认定不构成违规
+R2 --> R4 : ST-30 核实后认定违规成立并执行处置
+R4 --> R5 : ST-31 被处置人在 7 日内提出申诉
+R5 --> R6 : ST-32 申诉不成立，维持原处置
+R5 --> R6 : ST-33 申诉成立，改判后重新处置
+R4 --> R6 : ST-34 申诉期届满，处置自动生效
+R2 --> R1 : ST-35 需举报人补充材料，退回待受理
+
+note right of R1
+  **ST-26 判定条件**：举报人已通过校园身份认证（BR-11）；
+  同一被举报对象 24 小时内未被同一举报人重复举报（BR-12）。
+  失败处理：拒绝受理并提示原因，不生成举报单。
+end note
+
+note bottom of R3
+  **已驳回**为终态：被举报对象的商品/账号状态保持原状，
+  不产生处置记录，但仍保留举报留痕以防恶意举报。
+end note
+
+note bottom of R6
+  **ST-33 业务结果**：撤销或减轻处置，
+  商品由“已冻结/已下架”恢复为“已上架”（SMI-01-ST-13），
+  账号由“已限权/已封禁”恢复为“正常”（SMU-01-ST-39）。
+end note
+@enduml

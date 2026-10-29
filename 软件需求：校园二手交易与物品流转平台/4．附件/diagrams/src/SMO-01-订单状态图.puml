@@ -1,0 +1,50 @@
+@startuml SMO-01-order-state
+' 图 SMO-01 状态图：订单
+' 关联：UC-01-12～UC-01-17、UC-01-20、BR-06～BR-10、SMO-01
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 150
+skinparam shadowing false
+skinparam ArrowColor #4A5568
+skinparam StateBackgroundColor #F0FFF4
+skinparam StateBorderColor #276749
+
+title <size:18><b>图 SMO-01 订单生命周期状态图</b></size>\n<size:12>建模对象：订单（Order）　关联：SMO-01-ST-14～ST-25、UC-01-12～UC-01-17</size>
+
+[*] --> 待卖家确认 : ST-14 买家创建订单
+state "待卖家确认" as O1
+state "待交付" as O2
+state "退货中" as O3
+state "纠纷中" as O4
+state "已完成" as O5
+state "已取消" as O6
+
+O1 --> O2 : ST-15 卖家接受订单
+O1 --> O6 : ST-16 买家主动取消
+O1 --> O6 : ST-17 卖家拒绝
+O1 --> O6 : ST-18 超 24 小时未响应自动取消（BR-10 候选值）
+O2 --> O5 : ST-19 卖家登记交付且买家确认收货
+O2 --> O6 : ST-20 双方协商一致终止交易
+O2 --> O3 : ST-21 买家发起退货申请
+O3 --> O6 : ST-22 卖家同意退货
+O3 --> O4 : ST-23 卖家拒绝退货，升级纠纷
+O4 --> O5 : ST-24 纠纷结案，认定交易有效
+O4 --> O6 : ST-25 纠纷结案，判定撤销交易
+
+note right of O1
+  **ST-14 判定条件**：商品状态为“已上架”、
+  买家非发布者本人、买家账号未被限权（BR-06/07/08）。
+  失败处理：拒绝创建订单，商品状态保持“已上架”，
+  不生成有效订单记录。
+end note
+
+note bottom of O5
+  **ST-19 业务结果**：订单置“已完成”，
+  联动商品状态为“已售出”，开启双向评价入口，
+  累计双方成交次数（信用档案）。
+end note
+
+note right of O6
+  取消为**终态**，订单不可复活；
+  若因 ST-16～ST-18 取消，商品状态回到“已上架”。
+end note
+@enduml

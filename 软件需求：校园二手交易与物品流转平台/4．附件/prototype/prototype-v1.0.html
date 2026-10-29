@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>校园二手交易与物品流转平台 · 可点击原型 V1.0（教学演示）</title>
+<style>
+  :root{
+    --brand:#2563eb; --brand-dark:#1e40af; --ok:#059669; --warn:#d97706; --danger:#dc2626;
+    --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb; --bg:#f3f4f6; --card:#ffffff;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:"Microsoft YaHei","PingFang SC","Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:14px;}
+  header.topbar{background:linear-gradient(90deg,#1e3a8a,#2563eb);color:#fff;padding:10px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;}
+  header.topbar h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px;}
+  header.topbar .badge{background:#fbbf24;color:#78350f;font-size:12px;padding:2px 8px;border-radius:10px;font-weight:600;}
+  nav.tabs{background:#fff;border-bottom:1px solid var(--line);padding:0 20px;display:flex;gap:4px;flex-wrap:wrap;}
+  nav.tabs button{background:none;border:none;padding:12px 14px;font-size:14px;color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;font-family:inherit;}
+  nav.tabs button:hover{color:var(--brand);}
+  nav.tabs button.active{color:var(--brand);border-bottom-color:var(--brand);font-weight:600;}
+  main{padding:18px 20px 60px;max-width:1180px;margin:0 auto;}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin-bottom:16px;}
+  .panel h2{font-size:15px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line);color:var(--brand-dark);}
+  .panel h3{font-size:14px;margin:16px 0 8px;color:var(--ink);}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;}
+  @media(max-width:820px){.grid2,.grid3{grid-template-columns:1fr;}}
+  label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px;}
+  input,select,textarea{width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-family:inherit;font-size:13px;background:#fff;}
+  textarea{min-height:72px;resize:vertical;}
+  button.btn{background:var(--brand);color:#fff;border:none;border-radius:6px;padding:9px 16px;font-size:13px;cursor:pointer;font-family:inherit;margin:10px 8px 0 0;}
+  button.btn:hover{background:var(--brand-dark);}
+  button.btn.ghost{background:#fff;color:var(--brand);border:1px solid var(--brand);}
+  button.btn.danger{background:var(--danger);}
+  button.btn.ghost-danger{background:#fff;color:var(--danger);border:1px solid var(--danger);}
+  button.btn[disabled]{background:#9ca3af;cursor:not-allowed;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;}
+  th{background:#f9fafb;color:var(--muted);font-weight:600;}
+  .tag{display:inline-block;padding:2px 9px;border-radius:10px;font-size:12px;font-weight:600;}
+  .t-gray{background:#f3f4f6;color:#4b5563;} .t-blue{background:#dbeafe;color:#1e40af;}
+  .t-amber{background:#fef3c7;color:#92400e;} .t-green{background:#d1fae5;color:#065f46;}
+  .t-red{background:#fee2e2;color:#991b1b;} .t-purple{background:#ede9fe;color:#5b21b6;}
+  .note{background:#fffbeb;border-left:4px solid #f59e0b;padding:10px 12px;font-size:13px;color:#78350f;border-radius:0 6px 6px 0;margin-top:12px;}
+  .note.info{background:#eff6ff;border-left-color:var(--brand);color:#1e3a8a;}
+  .note.err{background:#fef2f2;border-left-color:var(--danger);color:#991b1b;}
+  .note.ok{background:#ecfdf5;border-left-color:var(--ok);color:#065f46;}
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;}
+  @media(max-width:820px){.cards{grid-template-columns:repeat(2,1fr);}}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:8px;padding:14px;text-align:center;}
+  .stat .v{font-size:22px;font-weight:700;color:var(--brand-dark);}
+  .stat .k{font-size:12px;color:var(--muted);margin-top:4px;}
+  .item-row{display:flex;gap:12px;padding:12px;border:1px solid var(--line);border-radius:8px;margin-bottom:10px;align-items:center;background:#fff;}
+  .thumb{width:84px;height:64px;border-radius:6px;background:linear-gradient(135deg,#93c5fd,#3b82f6);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;flex:0 0 84px;text-align:center;}
+  .item-row .info{flex:1;}
+  .item-row .price{color:var(--danger);font-weight:700;font-size:16px;}
+  .kv{display:grid;grid-template-columns:130px 1fr;gap:6px 12px;font-size:13px;}
+  .kv .k{color:var(--muted);}
+  .steps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;}
+  .steps span{font-size:12px;padding:4px 10px;border-radius:12px;background:#e5e7eb;color:#4b5563;}
+  .steps span.on{background:var(--brand);color:#fff;}
+  .mono{font-family:Consolas,Monaco,monospace;font-size:12px;color:#374151;}
+  .mock{background:repeating-linear-gradient(45deg,#fef9c3,#fef9c3 8px,#fef08a 8px,#fef08a 16px);border:1px dashed #ca8a04;color:#713f12;padding:6px 10px;border-radius:6px;font-size:12px;display:inline-block;}
+  .toast{position:fixed;right:20px;top:70px;background:#111827;color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .25s, transform .25s;transform:translateY(-8px);z-index:99;max-width:420px;}
+  .toast.show{opacity:.96;transform:translateY(0);}
+  .toast.err{background:#991b1b;} .toast.ok{background:#065f46;}
+  footer.proto-note{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--muted);font-size:12px;line-height:1.7;}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <h1>校园二手交易与物品流转平台 · 可点击原型</h1>
+  <span class="badge">V1.0 教学演示</span>
+  <span style="font-size:12px;opacity:.9">当前登录角色：<b id="roleLabel">已认证学生（买家/卖家）</b></span>
+  <select id="roleSwitch" style="width:auto;margin-left:auto;font-size:12px;padding:4px 8px">
+    <option value="student">已认证学生（买家/卖家）</option>
+    <option value="auditor">商品审核员</option>
+    <option value="admin">平台管理员</option>
+    <option value="guest">访客学生（未认证）</option>
+  </select>
+</header>
+
+<nav class="tabs" id="tabs"></nav>
+<main id="view"></main>
+<footer class="proto-note">
+  <b>原型性质说明</b>：本原型为需求分析阶段的<b>可点击界面原型（HTML + JavaScript，单文件实现）</b>，用于页面流程走查与规则展示一致性检查。
+  页面使用<b>页内内存模拟数据</b>，不连接后端、不发起真实网络请求；除"提交后状态变化"的内存联动外，<b>后台业务逻辑、数据持久化、统一身份认证与消息推送均未实现</b>。
+  带 <span class="mock">模拟</span> 标记的区域为模拟展示。可点击界面不等于后台业务已实现，界面走查通过不能作为业务功能验证通过的结论。
+</footer>
+<div class="toast" id="toast"></div>
+
+<script>
+/* =========================================================================
+   校园二手交易与物品流转平台 —— 需求分析阶段可点击原型（模拟数据版）
+   对应主报告：1．需求规格说明书.md
+   本文件仅用于 UI 流程走查，不含真实业务后端。
+   ========================================================================= */
+
+/* ---------------------- 模拟数据（页内内存） ---------------------- */
+const STATE = {
+  items: [
+    {id:'IT-1001', title:'《软件工程》第3版 教材', cat:'教材', cond:'轻微使用痕迹', price:32.00,
+     desc:'上课做过少量笔记，无缺页，配套课件已下载。', mode:'当面自提', status:'已上架', seller:'陈同学', college:'计算机学院',
+     credit:{deals:12, avg:4.8, violations:0}, images:['封面','目录','内页'], createdAt:'2026-10-08 10:12'},
+    {id:'IT-1002', title:'罗技 M330 静音鼠标', cat:'电子产品', cond:'几乎全新', price:45.00,
+     desc:'买回来用了一个月，因换无线套装闲置。', mode:'校内约定地点交付', status:'已上架', seller:'林同学', college:'电子信息学院',
+     credit:{deals:5, avg:5.0, violations:0}, images:['实物图','包装盒'], createdAt:'2026-10-09 15:40'},
+    {id:'IT-1003', title:'羽毛球拍 一对（含球）', cat:'运动器材', cond:'明显使用痕迹', price:60.00,
+     desc:'拍面有磨损，线磅数尚可，适合入门。', mode:'当面自提', status:'已被预订', seller:'黄同学', college:'体育学院',
+     credit:{deals:8, avg:4.6, violations:1}, images:['拍面','球筒'], createdAt:'2026-10-07 09:05'},
+    {id:'IT-1004', title:'考研数学复习全书', cat:'教材', cond:'全新', price:88.00,
+     desc:'多买了一套，未拆封。', mode:'校内约定地点交付', status:'待审核', seller:'本人', college:'数学学院',
+     credit:{deals:3, avg:4.7, violations:0}, images:['未拆封'], createdAt:'2026-10-10 08:30'},
+    {id:'IT-1005', title:'宿舍小台灯（USB 供电）', cat:'生活用品', cond:'轻微使用痕迹', price:15.00,
+     desc:'三档亮度，接口正常。', mode:'当面自提', status:'已下架', seller:'本人', college:'数学学院',
+     credit:{deals:3, avg:4.7, violations:0}, images:['实物图'], createdAt:'2026-09-28 19:22'}
+  ],
+  orders: [
+    {id:'OR-20261010-001', item:'IT-1001', itemTitle:'《软件工程》第3版 教材', price:32.00,
+     buyer:'本人', seller:'陈同学', status:'待卖家确认', mode:'当面自提', appointed:null, createdAt:'2026-10-10 09:20'},
+    {id:'OR-20261009-007', item:'IT-1002', itemTitle:'罗技 M330 静音鼠标', price:45.00,
+     buyer:'本人', seller:'林同学', status:'待交付', mode:'校内约定地点交付',
+     appointed:'2026-10-11 18:30 · 三号教学楼一层大厅', createdAt:'2026-10-09 16:02'},
+    {id:'OR-20261005-003', item:'IT-1003', itemTitle:'羽毛球拍 一对（含球）', price:60.00,
+     buyer:'赵同学', seller:'本人', status:'待交付', mode:'当面自提',
+     appointed:'2026-10-06 12:00 · 学生公寓 5 号楼门口', createdAt:'2026-10-05 11:30'}
+  ],
+  reviews: [
+    {id:'RV-001', order:'OR-20260928-002', from:'本人', to:'陈同学', score:5, anon:false, content:'书很干净，约在图书馆门口几分钟就完成了。'},
+    {id:'RV-002', order:'OR-20260920-011', from:'林同学', to:'本人', score:5, anon:false, content:'守时，物品描述一致。'}
+  ],
+  reports: [
+    {id:'RP-20261010-004', type:'虚假信息', target:'IT-1006 全新 iPhone 15 Pro 仅 800 元', status:'待受理',
+     desc:'价格明显异常，怀疑诈骗，要求私下先转账。', reporter:'本人', createdAt:'2026-10-10 10:05'},
+    {id:'RP-20261009-002', type:'违禁物品', target:'IT-1010 无', status:'核实中',
+     desc:'商品标题含受限类目关键词。', reporter:'李同学', createdAt:'2026-10-09 14:11'},
+    {id:'RP-20261008-001', type:'骚扰', target:'用户 U-2087', status:'已处置',
+     desc:'咨询过程中反复索要私人联系方式。', reporter:'王同学', createdAt:'2026-10-08 21:40'}
+  ],
+  sanctions: [
+    {id:'SC-20261008-001', type:'限制发布与咨询 7 日', target:'用户 U-2087', rule:'BR-13②',
+     operator:'管理员A', time:'2026-10-08 22:10', period:'2026-10-08 至 2026-10-15', status:'已处置'}
+  ],
+  auditQueue: [
+    {id:'IT-1004', title:'考研数学复习全书', seller:'本人', risk:'普通', wait:'0.5 小时'},
+    {id:'IT-1007', title:'二手自行车（27 速）', seller:'周同学', risk:'普通', wait:'3.2 小时'},
+    {id:'IT-1008', title:'进口处方眼药水 2 支', seller:'吴同学', risk:'高（命中受限类目）', wait:'5.1 小时'}
+  ],
+  notifications: 3
+};
+
+const STATUS_STYLE = {
+  '草稿':'t-gray','待审核':'t-amber','已驳回':'t-red','已上架':'t-green','已被预订':'t-blue',
+  '已售出':'t-purple','已下架':'t-gray','已冻结':'t-red',
+  '待卖家确认':'t-amber','待交付':'t-blue','退货中':'t-amber','纠纷中':'t-red','已完成':'t-green','已取消':'t-gray',
+  '待受理':'t-amber','核实中':'t-blue','已处置':'t-green','申诉复核中':'t-amber','处置生效':'t-purple',
+  '未认证':'t-gray','认证审核中':'t-amber','正常':'t-green','已限权':'t-amber','已封禁':'t-red'
+};
+
+/* 当前会话上下文（用于跨页面传递，模拟前端状态） */
+const SESSION = { openItemId:null, openOrderId:null, lastAction:null, demo:null };
+
+/* ---- 深链接参数解析：便于按固定 URL 逐屏走查与截图取证 ----
+   支持参数：page、role、item、order、demo、win
+   示例：prototype-v1.0.html?page=detail&item=IT-1001&role=student          */
+function applyDeepLink(){
+  const q = new URLSearchParams(location.search);
+  const p = q.get('page');
+  if(p && PAGES[p]) CURRENT = p;
+  const r = q.get('role');
+  if(r && ['student','auditor','admin','guest'].includes(r)) $('#roleSwitch').value = r;
+  if(q.get('item')) SESSION.openItemId = q.get('item');
+  if(q.get('order')) SESSION.openOrderId = q.get('order');
+  if(q.get('demo')) SESSION.demo = q.get('demo');
+  if(q.get('win')) SESSION.win = q.get('win');
+}
+
+/* ---------------------- 工具函数 ---------------------- */
+function $(sel){ return document.querySelector(sel); }
+function el(html){ const d=document.createElement('div'); d.innerHTML=html.trim(); return d.firstElementChild; }
+function tag(text){ return `<span class="tag ${STATUS_STYLE[text]||'t-gray'}">${text}</span>`; }
+function money(n){ return '¥' + Number(n).toFixed(2); }
+function toast(msg, kind){
+  const t=$('#toast'); t.className='toast show'+(kind?(' '+kind):''); t.textContent=msg;
+  clearTimeout(t._h); t._h=setTimeout(()=>{ t.className='toast'+(kind?(' '+kind):''); }, 2600);
+}
+function findItem(id){ return STATE.items.find(i=>i.id===id); }
+function findOrder(id){ return STATE.orders.find(o=>o.id===id); }
+function role(){ return $('#roleSwitch').value; }
+function isVerified(){ return role()!=='guest'; }
+function requireVerified(actionName){
+  if(isVerified()) return true;
+  toast(`权限不足：访客学生（未认证）不能${actionName}。请先完成校园身份认证（BR-16）。`,'err');
+  return false;
+}
+function logRule(msg){ SESSION.lastAction = msg; }
+
+/* ---------------------- 页面定义 ---------------------- */
+const PAGES = {
+  search:      { label:'商品搜索',    render:renderSearch },
+  detail:      { label:'商品详情',    render:renderDetail },
+  publish:     { label:'发布商品',    render:renderPublish },
+  orders:      { label:'我的订单',    render:renderOrders },
+  orderDetail: { label:'订单详情',    render:renderOrderDetail },
+  handover:    { label:'交付登记',    render:renderHandover },
+  review:      { label:'交易评价',    render:renderReview },
+  report:      { label:'举报与申诉',  render:renderReport },
+  audit:       { label:'商品审核',    render:renderAudit },
+  moderate:    { label:'举报处置',    render:renderModerate },
+  dashboard:   { label:'数据看板',    render:renderDashboard },
+  credit:      { label:'信用档案',    render:renderCredit }
+};
+let CURRENT = 'search';
+
+function go(page, opts){
+  if(opts && opts.itemId!==undefined) SESSION.openItemId = opts.itemId;
+  if(opts && opts.orderId!==undefined) SESSION.openOrderId = opts.orderId;
+  CURRENT = page;
+  render();
+  window.scrollTo(0,0);
+}
+
+function renderTabs(){
+  const nav = $('#tabs');
+  const byRole = {
+    student: ['search','publish','orders','report','credit'],
+    auditor: ['search','audit','moderate'],
+    admin:   ['search','moderate','dashboard'],
+    guest:   ['search','credit']
+  };
+  const list = byRole[role()] || byRole.student;
+  nav.innerHTML = list.map(p=>`<button data-page="${p}" class="${p===CURRENT?'active':''}">${PAGES[p].label}</button>`).join('');
+  nav.querySelectorAll('button').forEach(b=>b.onclick=()=>go(b.dataset.page));
+}
+
+function render(){
+  const allowed = {student:['search','detail','publish','orders','orderDetail','handover','review','report','credit'],
+                   auditor:['search','detail','audit','moderate','credit'],
+                   admin:['search','detail','moderate','dashboard','credit'],
+                   guest:['search','detail','credit']}[role()] || [];
+  const page = allowed.includes(CURRENT) ? CURRENT : 'search';
+  if(page!==CURRENT) CURRENT = page;
+  $('#roleLabel').textContent = {student:'已认证学生（买家/卖家）', auditor:'商品审核员', admin:'平台管理员', guest:'访客学生（未认证）'}[role()];
+  renderTabs();
+  $('#view').innerHTML='';
+  $('#view').appendChild(PAGES[CURRENT].render());
+}
+
+/* ---------------------- 页面：商品搜索与筛选 ---------------------- */
+function renderSearch(){
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>商品搜索与筛选（UC-01-08 / UC-01-09）</h2>
+      <div class="grid3">
+        <div><label>关键词</label><input id="kw" placeholder="例如：教材 / 鼠标 / 球拍"></div>
+        <div><label>分类</label><select id="cat"><option>全部分类</option><option>教材</option><option>电子产品</option><option>运动器材</option><option>生活用品</option></select></div>
+        <div><label>成色</label><select id="cond"><option>全部成色</option><option>全新</option><option>几乎全新</option><option>轻微使用痕迹</option><option>明显使用痕迹</option></select></div>
+      </div>
+      <div class="grid3">
+        <div><label>价格下限（元）</label><input id="pmin" type="number" value="0" min="0" step="0.1"></div>
+        <div><label>价格上限（元）</label><input id="pmax" type="number" value="5000" min="0" step="0.1"></div>
+        <div><label>交付方式</label><select id="mode"><option>全部方式</option><option>当面自提</option><option>校内约定地点交付</option></select></div>
+      </div>
+      <button class="btn" id="btnSearch">搜索</button>
+      <button class="btn ghost" id="btnReset">清除条件</button>
+      <div id="ruleHint"></div>
+    </div>
+    <div class="panel">
+      <h2>搜索结果</h2>
+      <div id="resultMeta" class="mono"></div>
+      <div id="list"></div>
+    </div>
+  </div>`);
+
+  const doSearch = ()=>{
+    const kw = wrap.querySelector('#kw').value.trim();
+    const cat = wrap.querySelector('#cat').value;
+    const cond = wrap.querySelector('#cond').value;
+    const mode = wrap.querySelector('#mode').value;
+    const pmin = parseFloat(wrap.querySelector('#pmin').value||'0');
+    const pmax = parseFloat(wrap.querySelector('#pmax').value||'5000');
+    const hint = wrap.querySelector('#ruleHint');
+
+    /* BR-02 价格区间校验（候选值 0.10—5000.00） */
+    if(isNaN(pmin)||isNaN(pmax)||pmin>pmax){
+      hint.innerHTML = `<div class="note err"><b>条件校验失败</b>：价格区间非法（下限大于上限或非数字）。系统不执行检索，请修正条件。</div>`;
+      wrap.querySelector('#list').innerHTML='';
+      wrap.querySelector('#resultMeta').textContent='';
+      return;
+    }
+    if(pmin<0.10 || pmax>5000.00){
+      hint.innerHTML = `<div class="note"><b>BR-02（候选值，待确认）</b>：平台价格区间为 0.10—5000.00 元。当前输入超出范围，检索将仅在区间内进行。</div>`;
+    } else { hint.innerHTML=''; }
+
+    /* FR-04-04 / BR-17：仅返回"已上架"商品 */
+    let rows = STATE.items.filter(i=>i.status==='已上架');
+    if(kw) rows = rows.filter(i=>(i.title+i.desc).includes(kw));
+    if(cat!=='全部分类') rows = rows.filter(i=>i.cat===cat);
+    if(cond!=='全部成色') rows = rows.filter(i=>i.cond===cond);
+    if(mode!=='全部方式') rows = rows.filter(i=>i.mode===mode);
+    rows = rows.filter(i=>i.price>=Math.max(pmin,0.10) && i.price<=Math.min(pmax,5000.00));
+
+    wrap.querySelector('#resultMeta').textContent =
+      `命中 ${rows.length} 件　｜　检索范围：仅“已上架”状态（BR-17 / FR-04-04）　｜　已排除：待审核、已下架、已被预订、已冻结商品`;
+
+    const list = wrap.querySelector('#list');
+    if(!rows.length){
+      list.innerHTML = `<div class="note info"><b>未找到相关商品（FR-04-06）</b>：建议放宽筛选条件，或浏览同类目商品。</div>`;
+      return;
+    }
+    list.innerHTML = rows.map(i=>`
+      <div class="item-row">
+        <div class="thumb">${i.images.length} 张图片</div>
+        <div class="info">
+          <div style="font-weight:600">${i.title} ${tag(i.status)}</div>
+          <div class="mono" style="margin:4px 0">${i.cat} · ${i.cond} · ${i.mode} · 发布 ${i.createdAt}</div>
+          <div style="color:var(--muted)">卖家：${i.seller}（${i.college}）· 成交 ${i.credit.deals} 次 · 平均评分 ${i.credit.avg.toFixed(1)} · 违规 ${i.credit.violations} 次</div>
+        </div>
+        <div style="text-align:right">
+          <div class="price">${money(i.price)}</div>
+          <button class="btn" data-open="${i.id}">查看详情</button>
+        </div>
+      </div>`).join('');
+    list.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>go('detail',{itemId:b.dataset.open}));
+  };
+
+  wrap.querySelector('#btnSearch').onclick = doSearch;
+  wrap.querySelector('#btnReset').onclick = ()=>{
+    wrap.querySelector('#kw').value=''; wrap.querySelector('#cat').value='全部分类';
+    wrap.querySelector('#cond').value='全部成色'; wrap.querySelector('#mode').value='全部方式';
+    wrap.querySelector('#pmin').value=0; wrap.querySelector('#pmax').value=5000; doSearch();
+  };
+  setTimeout(doSearch,0);
+  return wrap;
+}
+
+/* ---------------------- 页面：商品详情 ---------------------- */
+function renderDetail(){
+  const item = findItem(SESSION.openItemId || 'IT-1001') || STATE.items[0];
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>商品详情（UC-01-04 / UC-01-10 / UC-01-11 / UC-01-12）</h2>
+      <div class="grid2">
+        <div>
+          <div class="thumb" style="width:100%;height:190px;font-size:14px">商品图片区 · 共 ${item.images.length} 张</div>
+          <div class="mono" style="margin-top:6px">图片清单：${item.images.join(' / ')}</div>
+        </div>
+        <div>
+          <div style="font-size:17px;font-weight:700">${item.title} ${tag(item.status)}</div>
+          <div class="price" style="font-size:22px;margin:10px 0">${money(item.price)}</div>
+          <div class="kv">
+            <div class="k">商品编号</div><div class="mono">${item.id}</div>
+            <div class="k">分类 / 成色</div><div>${item.cat} / ${item.cond}</div>
+            <div class="k">交付方式</div><div>${item.mode}</div>
+            <div class="k">发布时间</div><div>${item.createdAt}</div>
+            <div class="k">商品描述</div><div>${item.desc}</div>
+          </div>
+          <div class="note info" style="margin-top:12px">
+            <b>卖家信用摘要（FR-01-06 / QA-07）</b><br>
+            昵称：${item.seller}　学院：${item.college}　认证状态：已认证<br>
+            成交次数：${item.credit.deals}　平均评分：${item.credit.avg.toFixed(1)}　违规次数：${item.credit.violations}<br>
+            <span class="mono">页面不展示学号、真实姓名与联系方式</span>
+          </div>
+          <div style="margin-top:6px">
+            ${item.status==='已上架'
+              ? `<button class="btn" id="btnBuy">我要购买（创建订单）</button>`
+              : `<button class="btn" disabled>该商品当前不可下单</button>`}
+            <button class="btn ghost" id="btnFav">收藏</button>
+            <button class="btn ghost" id="btnConsult">联系卖家（咨询）</button>
+            <button class="btn ghost-danger" id="btnReport">举报该商品</button>
+            <button class="btn ghost" id="btnCredit">查看卖家信用档案</button>
+          </div>
+          <div id="detailHint"></div>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>状态与规则提示</h2>
+      <div class="mono">SMI-01 状态机当前状态：<b>${item.status}</b>（关联图 4．附件/diagrams/png/SMI-01-item-state.png）</div>
+      <div class="note" style="margin-top:10px">
+        <b>创建订单的前置条件（BR-06 / BR-07 / BR-08，SMO-01-ST-14）</b><br>
+        ① 买家不得为该商品发布者本人；② 买家账号状态须为“正常”且未处于限权期；③ 商品须处于“已上架”状态。<br>
+        校验通过后：订单置“待卖家确认”，同时商品联动为“已被预订”（SMI-01-ST-06）。
+      </div>
+    </div>
+  </div>`);
+
+  wrap.querySelector('#btnBuy').onclick = ()=>{
+    if(!requireVerified('创建订单')) return;
+    const hint = wrap.querySelector('#detailHint');
+    /* BR-06 不得自购 */
+    if(item.seller==='本人'){
+      hint.innerHTML = `<div class="note err"><b>下单被拒绝（BR-06）</b>：不能购买自己发布的商品。商品状态<b>保持“已上架”</b>，未生成订单记录。</div>`;
+      toast('下单被拒绝：不能购买自己发布的商品（BR-06）','err');
+      return;
+    }
+    /* BR-08 状态校验 */
+    if(item.status!=='已上架'){
+      hint.innerHTML = `<div class="note err"><b>下单被拒绝（BR-08）</b>：仅“已上架”商品可被下单，当前状态为“${item.status}”。商品状态保持不变。</div>`;
+      toast('下单被拒绝：商品当前不可下单（BR-08）','err');
+      return;
+    }
+    /* 通过：状态联动 */
+    item.status='已被预订';
+    const oid = 'OR-20261010-' + String(STATE.orders.length+1).padStart(3,'0');
+    STATE.orders.unshift({id:oid, item:item.id, itemTitle:item.title, price:item.price, buyer:'本人', seller:item.seller,
+      status:'待卖家确认', mode:item.mode, appointed:null, createdAt:'2026-10-10 11:00'});
+    STATE.notifications++;
+    hint.innerHTML = `<div class="note ok"><b>下单成功（SMO-01-ST-14 / SMI-01-ST-06）</b>：订单 <span class="mono">${oid}</span> 已创建，状态为“待卖家确认”；商品状态已联动为“已被预订”；已通过 IF-04 通知卖家。（模拟）</div>`;
+    toast('下单成功：订单已创建，商品已预订','ok');
+    render();
+  };
+  wrap.querySelector('#btnFav').onclick = ()=>{
+    if(!requireVerified('收藏商品')) return;
+    toast('已加入收藏（FR-05-01）（模拟）','ok');
+  };
+  wrap.querySelector('#btnConsult').onclick = ()=>{
+    if(!requireVerified('发起咨询')) return;
+    toast('已创建与该商品的咨询会话（FR-05-03）（模拟）','ok');
+  };
+  wrap.querySelector('#btnReport').onclick = ()=>{ go('report',{itemId:item.id}); };
+  wrap.querySelector('#btnCredit').onclick = ()=>{ go('credit'); };
+  return wrap;
+}
+
+/* ---------------------- 页面：发布商品 ---------------------- */
+function renderPublish(){
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>发布商品（UC-01-05 / UC-01-06）</h2>
+      <div class="steps">
+        <span class="on">1 填写信息</span><span>2 系统校验</span><span>3 提交审核</span><span>4 待审核</span>
+      </div>
+      <div class="grid2">
+        <div>
+          <label>商品标题（4—40 字符，不得含联系方式）</label>
+          <input id="fTitle" value="《数据结构》教材 第二版">
+          <label>分类</label>
+          <select id="fCat"><option>教材</option><option>电子产品</option><option>运动器材</option><option>生活用品</option><option>票券</option><option>其他</option></select>
+          <label>成色</label>
+          <select id="fCond"><option>全新</option><option>几乎全新</option><option selected>轻微使用痕迹</option><option>明显使用痕迹</option></select>
+          <label>价格（元，BR-02 候选区间 0.10—5000.00）</label>
+          <input id="fPrice" type="number" value="36.5" step="0.1">
+          <label>交付方式</label>
+          <select id="fMode"><option>当面自提</option><option>校内约定地点交付</option></select>
+        </div>
+        <div>
+          <label>商品描述（≤1000 字）</label>
+          <textarea id="fDesc">正版教材，书角有轻微磨损，内页无笔记，配套习题册一起给。</textarea>
+          <label>实物图片（1—9 张，单张 ≤5MB，JPEG/PNG/WebP）</label>
+          <input id="fImgs" value="3">
+          <div class="mock">模拟：图片选择与上传未实现，此处仅填写图片数量用于校验演示</div>
+          <div class="note info" style="margin-top:12px">
+            <b>发布前置约束（BR-01～BR-05、BR-15）</b><br>
+            · 仅“已认证且账号状态正常”的用户可发布；<br>
+            · 校验价格区间、图片数量与清晰度、违禁关键词初筛；<br>
+            · 同一用户处于“已上架 + 已被预订”的商品数不超过 BR-15 上限（<b>候选值 20 件，待确认</b>）。
+          </div>
+        </div>
+      </div>
+      <button class="btn" id="btnSubmit">提交发布</button>
+      <button class="btn ghost" id="btnDraft">保存草稿</button>
+      <button class="btn ghost" id="btnViolate">载入违禁类目示例</button>
+      <div id="pubHint"></div>
+    </div>
+    <div class="panel">
+      <h2>我的商品</h2>
+      <table><thead><tr><th>商品编号</th><th>标题</th><th>价格</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody id="mineBody"></tbody></table>
+      <div class="note" style="margin-top:10px">
+        状态说明（SMI-01）：草稿 → 待审核 →（审核通过）已上架 /（不通过）已驳回；已上架 →已被预订 → 已售出；
+        已上架可主动下架为“已下架”；违规可被管理员置为“已冻结”。
+      </div>
+    </div>
+  </div>`);
+
+  const paintMine = ()=>{
+    const rows = STATE.items.filter(i=>i.seller==='本人');
+    wrap.querySelector('#mineBody').innerHTML = rows.map(i=>`
+      <tr><td class="mono">${i.id}</td><td>${i.title}</td><td>${money(i.price)}</td><td>${tag(i.status)}</td>
+      <td><button class="btn ghost" data-edit="${i.id}">编辑</button></td></tr>`).join('')
+      || `<tr><td colspan="5">暂无商品</td></tr>`;
+    wrap.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>go('detail',{itemId:b.dataset.edit}));
+  };
+  paintMine();
+
+  const validate = ()=>{
+    const title = wrap.querySelector('#fTitle').value.trim();
+    const desc = wrap.querySelector('#fDesc').value.trim();
+    const price = parseFloat(wrap.querySelector('#fPrice').value);
+    const imgs = parseInt(wrap.querySelector('#fImgs').value,10);
+    const errs = [];
+    if(title.length<4 || title.length>40) errs.push('标题长度须为 4—40 字符（FR-03-02）');
+    const contact = /(1[3-9]\d{9}|微信|QQ|qq|电话|手机号)/;
+    if(contact.test(title) || contact.test(desc)) errs.push('标题或描述不得包含联系方式（BR-04）');
+    if(isNaN(price) || price<0.10 || price>5000.00) errs.push('价格须在 0.10—5000.00 元之间（BR-02，候选值）');
+    if(!(imgs>=1 && imgs<=9)) errs.push('图片数量须为 1—9 张（BR-03）');
+    return {errs, title, desc, price, imgs};
+  };
+
+  wrap.querySelector('#btnDraft').onclick = ()=>{
+    if(!requireVerified('发布商品')) return;
+    const {errs} = validate();
+    wrap.querySelector('#pubHint').innerHTML = `<div class="note info"><b>已保存草稿（SMI-01-ST-01）</b>：商品状态为“草稿”，不对外可见。${errs.length?('（草稿允许暂不完整，仍存在待修正项：'+errs.join('；')+'）'):''}</div>`;
+    toast('已保存草稿（状态：草稿）','ok');
+  };
+
+  wrap.querySelector('#btnViolate').onclick = ()=>{
+    wrap.querySelector('#fTitle').value='进口处方眼药水 2 支 便宜出';
+    wrap.querySelector('#fDesc').value='医院开的处方眼药水，用不完转让。';
+    toast('已载入命中受限类目的示例内容','');
+  };
+
+  wrap.querySelector('#btnSubmit').onclick = ()=>{
+    if(!requireVerified('发布商品')) return;
+    const {errs, title, desc, price, imgs} = validate();
+    const hint = wrap.querySelector('#pubHint');
+    if(errs.length){
+      hint.innerHTML = `<div class="note err"><b>提交被拒绝：表单校验未通过</b><br>· ${errs.join('<br>· ')}<br><b>处理结果</b>：不创建商品记录，已填内容保留，商品不产生任何状态。</div>`;
+      toast('提交被拒绝：请修正表单错误','err');
+      return;
+    }
+    /* BR-01 违禁关键词初筛 */
+    const banned = /(处方药|管制刀具|香烟|白酒|代写|代考|证件|活体)/;
+    const risk = banned.test(title+desc) ? '高' : '普通';
+    const id = 'IT-' + (1010 + STATE.items.length);
+    STATE.items.push({id, title, cat:wrap.querySelector('#fCat').value, cond:wrap.querySelector('#fCond').value,
+      price, desc, mode:wrap.querySelector('#fMode').value, status:'待审核', seller:'本人', college:'数学学院',
+      credit:{deals:3,avg:4.7,violations:0}, images:new Array(imgs).fill('图片'), createdAt:'2026-10-10 11:20'});
+    STATE.auditQueue.unshift({id, title, seller:'本人', risk:risk==='高'?'高（命中受限类目）':'普通', wait:'刚刚'});
+    hint.innerHTML = `<div class="note ok"><b>提交成功（SMI-01-ST-02）</b>：商品 <span class="mono">${id}</span> 已创建，状态置为“待审核”，已进入人工审核队列；风险等级：<b>${risk}</b>；已通过 IF-04 通知卖家。（模拟）</div>`;
+    toast('已提交审核（状态：待审核）','ok');
+    paintMine();
+  };
+  return wrap;
+}
+
+/* ---------------------- 页面：我的订单 ---------------------- */
+function renderOrders(){
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>我的订单（UC-01-17）</h2>
+      <div class="note info">
+        <b>数据主体限定（PM-P3）</b>：仅展示与本人相关的订单。管理员可在“举报处置”页按订单编号检索用于纠纷核实。
+      </div>
+      <table><thead><tr><th>订单编号</th><th>商品</th><th>我的角色</th><th>金额</th><th>订单状态</th><th>约定交付</th><th>操作</th></tr></thead>
+      <tbody id="orderBody"></tbody></table>
+    </div>
+    <div class="panel">
+      <h2>订单状态机提示（SMO-01）</h2>
+      <div class="mono">待卖家确认 → 待交付 →（买家确认收货）已完成　｜　待卖家确认 →（取消/拒绝/超时）已取消　｜　待交付 →（买家退货）退货中 →（卖家拒绝）纠纷中</div>
+      <div class="note" style="margin-top:10px"><b>BR-10（候选值，待确认）</b>：订单处于“待卖家确认”超过 24 小时未响应，由定时器自动取消，并恢复商品为“已上架”（SMO-01-ST-18 / SMI-01-ST-08）。</div>
+    </div>
+  </div>`);
+  const rows = STATE.orders;
+  wrap.querySelector('#orderBody').innerHTML = rows.map(o=>{
+    const mine = o.buyer==='本人' ? '买家' : '卖家';
+    return `<tr>
+      <td class="mono">${o.id}</td><td>${o.itemTitle}</td><td>${mine}</td><td>${money(o.price)}</td>
+      <td>${tag(o.status)}</td><td class="mono">${o.appointed||'—'}</td>
+      <td><button class="btn ghost" data-order="${o.id}">查看 / 操作</button></td></tr>`;
+  }).join('');
+  wrap.querySelectorAll('[data-order]').forEach(b=>b.onclick=()=>go('orderDetail',{orderId:b.dataset.order}));
+  return wrap;
+}
+
+/* ---------------------- 页面：订单详情与操作 ---------------------- */
+function renderOrderDetail(){
+  const o = findOrder(SESSION.openOrderId || STATE.orders[0].id) || STATE.orders[0];
+  const asBuyer = o.buyer==='本人';
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>订单详情（UC-01-13 / UC-01-14 / UC-01-16）</h2>
+      <div class="kv">
+        <div class="k">订单编号</div><div class="mono">${o.id}</div>
+        <div class="k">商品</div><div>${o.itemTitle}（${o.item}）</div>
+        <div class="k">金额</div><div>${money(o.price)}　<span class="mono">线下当面支付，平台不参与资金清分（SB-05）</span></div>
+        <div class="k">我的角色</div><div>${asBuyer?'买家':'卖家'}</div>
+        <div class="k">对方</div><div>${asBuyer?o.seller:o.buyer}</div>
+        <div class="k">交付方式</div><div>${o.mode}</div>
+        <div class="k">约定交付</div><div class="mono">${o.appointed||'尚未约定'}</div>
+        <div class="k">当前状态</div><div>${tag(o.status)}</div>
+        <div class="k">创建时间</div><div class="mono">${o.createdAt}</div>
+      </div>
+      <div id="orderOps" style="margin-top:12px"></div>
+      <div id="orderHint"></div>
+    </div>
+    <div class="panel">
+      <h2>状态变更历史（留痕）</h2>
+      <table><thead><tr><th>时间</th><th>事件</th><th>执行角色</th><th>状态变化</th></tr></thead><tbody>
+        <tr><td class="mono">${o.createdAt}</td><td>买家创建订单</td><td>买家</td><td>（初始）→ 待卖家确认　<span class="mono">SMO-01-ST-14</span></td></tr>
+        ${o.appointed?`<tr><td class="mono">2026-10-09 16:30</td><td>卖家接受订单并约定交付</td><td>卖家</td><td>待卖家确认 → 待交付　<span class="mono">SMO-01-ST-15</span></td></tr>`:''}
+      </tbody></table>
+      <div class="note info" style="margin-top:10px">留痕要求（QA-14 / PM-P4）：每次状态变更记录操作人、时间、依据条目与前后状态，可完整还原处置过程。</div>
+    </div>
+  </div>`);
+
+  const ops = wrap.querySelector('#orderOps');
+  const hint = wrap.querySelector('#orderHint');
+  const btns = [];
+
+  if(asBuyer && o.status==='待卖家确认') btns.push(['取消订单（买家）','cancel']);
+  if(!asBuyer && o.status==='待卖家确认') { btns.push(['接受订单','accept']); btns.push(['拒绝订单','reject']); }
+  if(!asBuyer && o.status==='待交付') btns.push(['登记线下交付记录','handover']);
+  if(asBuyer && o.status==='待交付') { btns.push(['确认收货','confirm']); btns.push(['发起退货申请','return']); }
+  if(o.status==='已完成') btns.push(['去评价','review']);
+  if(o.status==='已完成') btns.push(['查看纠纷/申诉入口','report']);
+  btns.push(['载入“无交付记录即确认收货”场景','nohandover']);
+
+  ops.innerHTML = btns.map(([label,key])=>`<button class="btn ${key==='reject'||key==='return'?'ghost-danger':(key==='confirm'||key==='accept'?'':'ghost')}" data-op="${key}">${label}</button>`).join('');
+
+  ops.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>{
+    const op = b.dataset.op;
+    if(op==='cancel' || op==='reject'){
+      if(!requireVerified(op==='cancel'?'取消订单':'拒绝订单')) return;
+      o.status='已取消';
+      const it = findItem(o.item); if(it) it.status='已上架';
+      STATE.notifications++;
+      hint.innerHTML = `<div class="note ok"><b>订单已取消（${op==='cancel'?'SMO-01-ST-16':'SMO-01-ST-17'}）</b>：订单状态置为“已取消”（终态）；商品状态已恢复为“已上架”（SMI-01-ST-08）；已通知对方并记录取消原因。（模拟）</div>`;
+      toast('订单已取消，商品已恢复上架','ok'); render();
+    }
+    if(op==='accept'){
+      o.appointed='2026-10-12 18:00 · 图书馆一层大厅';
+      o.status='待交付';
+      hint.innerHTML = `<div class="note ok"><b>已接受订单（SMO-01-ST-15）</b>：填写约定交付时间与地点后，订单置为“待交付”；已通过 IF-04 通知买家交付约定。（模拟）</div>`;
+      toast('已接受订单：状态置为待交付','ok'); render();
+    }
+    if(op==='handover'){ go('handover',{orderId:o.id}); }
+    if(op==='confirm'){
+      const rec = o._handover;
+      if(!rec){
+        hint.innerHTML = `<div class="note err"><b>确认收货被拒绝（FR-07-04）</b>：卖家尚未登记交付记录。订单状态<b>保持“待交付”</b>，不产生状态变化。</div>`;
+        toast('确认收货被拒绝：缺少交付记录','err');
+        return;
+      }
+      o.status='已完成';
+      const it = findItem(o.item); if(it) it.status='已售出';
+      hint.innerHTML = `<div class="note ok"><b>交易完成（SMO-01-ST-19 / SMI-01-ST-09）</b>：订单置为“已完成”；商品置为“已售出”；双向评价入口已开启，评价窗口 7×24 小时（BR-09，候选值待确认）；双方成交次数累计 +1。（模拟）</div>`;
+      toast('交易完成：商品已售出，评价入口已开启','ok'); render();
+    }
+    if(op==='nohandover'){ delete o._handover; hint.innerHTML = `<div class="note"><b>场景已载入</b>：已清除本订单的交付记录。现在点击“确认收货”可验证 FR-07-04 的拒绝行为与“状态保持”结论。</div>`; toast('已载入“无交付记录”场景'); }
+    if(op==='return'){ o.status='退货中'; hint.innerHTML = `<div class="note"><b>已发起退货申请（SMO-01-ST-21）</b>：订单置为“退货中”，已通知卖家。卖家同意则订单取消并恢复商品上架（ST-22）；卖家拒绝则进入“纠纷中”（ST-23）并冻结评价入口。（模拟）</div>`; toast('已发起退货申请'); render(); }
+    if(op==='review'){ go('review',{orderId:o.id}); }
+    if(op==='report'){ go('report'); }
+  });
+  return wrap;
+}
+
+/* ---------------------- 页面：交付登记 ---------------------- */
+function renderHandover(){
+  const o = findOrder(SESSION.openOrderId || STATE.orders[1].id) || STATE.orders[1];
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>登记线下交付记录（UC-01-15）</h2>
+      <div class="note info">
+        <b>系统边界说明（SB-05 / GL-14）</b>：线下交付与货款支付由买卖双方当面完成，平台不参与资金清分、不承担物流承运，仅记录交付事实并供双方确认。
+      </div>
+      <div class="kv" style="margin-top:10px">
+        <div class="k">订单编号</div><div class="mono">${o.id}</div>
+        <div class="k">商品</div><div>${o.itemTitle}</div>
+        <div class="k">交付方式</div><div>${o.mode}</div>
+      </div>
+      <div class="grid2" style="margin-top:8px">
+        <div>
+          <label>实际交付时间</label><input id="hTime" value="2026-10-11 18:30">
+          <label>交付地点（建议校内公共空间）</label><input id="hPlace" value="三号教学楼一层大厅">
+          <label>交付凭证图片数量（1—3 张）</label><input id="hImgs" type="number" value="2">
+          <div class="mock">模拟：图片上传未实现，此处以数量代替校验</div>
+        </div>
+        <div>
+          <label>线下已收款确认（平台不校验实际支付结果，FR-06-09）</label>
+          <select id="hPaid"><option>卖家已当面收款</option><option>尚未收款</option></select>
+          <div class="note" style="margin-top:12px">
+            <b>登记校验（FR-07-01 / FR-07-02）</b><br>
+            · 实际交付时间不得早于订单创建时间（DD-17）；<br>
+            · 交付地点不超过 60 字符，不要求精确定位坐标（DD-18）；<br>
+            · 凭证图片不得少于 1 张。
+          </div>
+        </div>
+      </div>
+      <button class="btn" id="btnSaveHandover">提交交付登记</button>
+      <button class="btn ghost" id="btnBackOrder">返回订单详情</button>
+      <div id="hopHint"></div>
+    </div>
+  </div>`);
+  wrap.querySelector('#btnBackOrder').onclick = ()=>go('orderDetail',{orderId:o.id});
+  wrap.querySelector('#btnSaveHandover').onclick = ()=>{
+    if(!requireVerified('登记交付记录')) return;
+    const time = wrap.querySelector('#hTime').value.trim();
+    const place = wrap.querySelector('#hPlace').value.trim();
+    const imgs = parseInt(wrap.querySelector('#hImgs').value,10);
+    const hint = wrap.querySelector('#hopHint');
+    const errs = [];
+    if(!time) errs.push('实际交付时间必填（DD-17）');
+    if(time && time < o.createdAt) errs.push('实际交付时间不得早于订单创建时间（DD-17）');
+    if(!place || place.length>60) errs.push('交付地点必填且不超过 60 字符（DD-18）');
+    if(!(imgs>=1 && imgs<=3)) errs.push('交付凭证图片须为 1—3 张（FR-07-02）');
+    if(errs.length){
+      hint.innerHTML = `<div class="note err"><b>登记被拒绝</b><br>· ${errs.join('<br>· ')}<br><b>处理结果</b>：不创建交付记录，买家仍无法确认收货（订单保持“待交付”）。</div>`;
+      toast('交付登记被拒绝：请修正表单','err');
+      return;
+    }
+    o._handover = {time, place, imgs, paid:wrap.querySelector('#hPaid').value};
+    o.appointed = time + ' · ' + place;
+    hint.innerHTML = `<div class="note ok"><b>交付记录已创建（FR-07-01）</b>：时间 ${time}；地点 ${place}；凭证 ${imgs} 张；收款状态：${o._handover.paid}。已通过 IF-04 通知买家确认收货。（模拟）</div>`;
+    toast('交付记录已登记，已通知买家确认','ok');
+  };
+  return wrap;
+}
+
+/* ---------------------- 页面：交易评价 ---------------------- */
+function renderReview(){
+  const o = findOrder(SESSION.openOrderId || 'OR-20261009-007') || STATE.orders[1];
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>交易评价（UC-01-18）</h2>
+      <div class="kv">
+        <div class="k">订单编号</div><div class="mono">${o.id}</div>
+        <div class="k">订单状态</div><div>${tag(o.status)}</div>
+        <div class="k">被评价方</div><div>${o.buyer==='本人'?o.seller:o.buyer}</div>
+      </div>
+      <div class="grid2" style="margin-top:8px">
+        <div>
+          <label>评分（1—5 分）</label>
+          <select id="rScore"><option value="5">5 分 — 非常满意</option><option value="4">4 分 — 满意</option><option value="3">3 分 — 一般</option><option value="2">2 分 — 不满意</option><option value="1">1 分 — 很不满意</option></select>
+          <label>评价内容（≤500 字）</label>
+          <textarea id="rText">物流快（当面交付很守时），物品与描述一致。</textarea>
+          <label>是否匿名展示</label>
+          <select id="rAnon"><option>实名展示</option><option>匿名展示</option></select>
+          <button class="btn" id="btnReview">提交评价</button>
+          <div id="revHint"></div>
+        </div>
+        <div>
+          <div class="note info">
+            <b>评价规则（FR-08-01 / FR-08-03 / BR-09）</b><br>
+            · 仅订单状态为“已完成”时开启评价入口；<br>
+            · 评价窗口为订单完成后 7×24 小时（<b>候选值，待确认</b>）；<br>
+            · 窗口届满后系统拒绝提交（FR-08-03）；<br>
+            · 已提交评价不可修改或删除（FR-08-05）。
+          </div>
+          <div class="note" style="margin-top:10px">
+            <b>注意</b>：本页可直接演示“窗口已届满”的拒绝行为，用于 FR-08-03 的界面走查。
+          </div>
+          <label>演示开关：模拟评价窗口状态</label>
+          <select id="rWindow"><option value="open">窗口开启（订单已完成）</option><option value="closed">窗口已届满</option><option value="dispute">订单处于纠纷中（入口被冻结）</option></select>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>已提交评价（FR-08-04 信用更新）</h2>
+      <table><thead><tr><th>评价编号</th><th>来自</th><th>评分</th><th>内容</th><th>展示方式</th></tr></thead><tbody>
+      ${STATE.reviews.map(r=>`<tr><td class="mono">${r.id}</td><td>${r.from}</td><td>${r.score} 分</td><td>${r.content}</td><td>${r.anon?'匿名':'实名'}</td></tr>`).join('')}
+      </tbody></table>
+    </div>
+  </div>`);
+  wrap.querySelector('#btnReview').onclick = ()=>{
+    if(!requireVerified('提交评价')) return;
+    const w = wrap.querySelector('#rWindow').value;
+    const hint = wrap.querySelector('#revHint');
+    const score = wrap.querySelector('#rScore').value;
+    const text = wrap.querySelector('#rText').value.trim();
+    if(w==='closed'){
+      hint.innerHTML = `<div class="note err"><b>提交被拒绝（FR-08-03 / BR-09）</b>：评价窗口（订单完成后 7×24 小时）已届满，系统不再受理评价。不生成评价记录。</div>`;
+      toast('评价被拒绝：窗口已届满','err'); return;
+    }
+    if(w==='dispute'){
+      hint.innerHTML = `<div class="note err"><b>提交被拒绝（FR-07-06）</b>：订单处于纠纷处理中，评价入口已被冻结，待纠纷结案后开放。不生成评价记录。</div>`;
+      toast('评价被拒绝：纠纷中评价入口冻结','err'); return;
+    }
+    const contact = /(1[3-9]\d{9}|微信|QQ|电话)/;
+    if(contact.test(text)){
+      hint.innerHTML = `<div class="note err"><b>提交被拒绝</b>：评价内容不得包含联系方式（DD-25）。请修改后重新提交。</div>`;
+      toast('评价被拒绝：内容含联系方式','err'); return;
+    }
+    STATE.reviews.push({id:'RV-'+String(STATE.reviews.length+1).padStart(3,'0'), order:o.id,
+      from:'本人', to:(o.buyer==='本人'?o.seller:o.buyer), score:parseInt(score,10),
+      anon:wrap.querySelector('#rAnon').value==='匿名展示', content:text});
+    hint.innerHTML = `<div class="note ok"><b>评价已提交（FR-08-04）</b>：已保存 ${score} 分评价；被评价方平均评分与好评数已更新；评价内容不可修改或删除。（模拟）</div>`;
+    toast('评价提交成功，信用档案已更新','ok');
+    render();
+  };
+  return wrap;
+}
+
+/* ---------------------- 页面：举报与申诉 ---------------------- */
+function renderReport(){
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>举报商品或用户（UC-01-19）</h2>
+      <div class="grid2">
+        <div>
+          <label>举报对象</label>
+          <input id="repTarget" value="${SESSION.openItemId? (findItem(SESSION.openItemId)||{}).title+'（'+SESSION.openItemId+'）' : 'IT-1006 全新 iPhone 15 Pro 仅 800 元'}">
+          <label>举报类型</label>
+          <select id="repType"><option>虚假信息</option><option>违禁物品</option><option>诈骗</option><option>骚扰</option><option>侵权</option></select>
+          <label>事实描述</label>
+          <textarea id="repDesc">价格明显异常，且要求先私下转账再见面，怀疑诈骗。</textarea>
+          <label>证据截图数量（≥1）</label>
+          <input id="repImgs" type="number" value="2">
+          <div class="mock">模拟：证据上传未实现，此处以数量代替校验</div>
+          <button class="btn" id="btnReportSubmit">提交举报</button>
+          <button class="btn ghost" id="btnReportAgain">模拟“24 小时内重复举报”</button>
+          <div id="repHint"></div>
+        </div>
+        <div>
+          <div class="note info">
+            <b>举报受理条件（BR-11 / BR-12 / SMRP-01-ST-26）</b><br>
+            · 举报人须已通过校园身份认证；<br>
+            · 同一举报人在 24 小时内不可对同一被举报对象重复举报；<br>
+            · 受理成功后生成举报单，状态为“待受理”，并通知被举报人。
+          </div>
+          <div class="note err" style="margin-top:10px">
+            <b>举报人保护（QA-08 / DQ-02）</b>：系统在任何面向被举报人的界面、通知与导出材料中均不得展示举报人身份，
+            包括可能被间接推断的时间与措辞线索。举报人身份仅对商品审核员与平台管理员可见。
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>提交申诉（UC-01-20）</h2>
+      <div class="grid2">
+        <div>
+          <label>被处置事项</label>
+          <select id="apTarget"><option>SC-20261008-001 · 限制发布与咨询 7 日（BR-13②）</option></select>
+          <label>申诉理由</label>
+          <textarea id="apReason">咨询中的表述被误判为骚扰，实际是对方先索要私人联系方式，本人已拒绝。</textarea>
+          <label>佐证材料数量</label><input id="apFiles" type="number" value="1">
+          <button class="btn" id="btnAppeal">提交申诉</button>
+          <div id="apHint"></div>
+        </div>
+        <div>
+          <div class="note info">
+            <b>申诉条件（BR-14 / SMRP-01-ST-31）</b><br>
+            · 处置生效后 7 日内提出，逾期不再受理；<br>
+            · 同一处置的申诉以一次为限；<br>
+            · 受理后举报单状态变为“申诉复核中”，由平台管理员复核。
+          </div>
+          <label>演示开关：模拟申诉期限</label>
+          <select id="apWindow"><option value="open">申诉期内（处置后第 3 日）</option><option value="closed">申诉期已届满（处置后第 9 日）</option></select>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>我的举报记录</h2>
+      <table><thead><tr><th>举报编号</th><th>类型</th><th>被举报对象</th><th>状态</th><th>提交时间</th></tr></thead><tbody>
+      ${STATE.reports.map(r=>`<tr><td class="mono">${r.id}</td><td>${r.type}</td><td>${r.target}</td><td>${tag(r.status)}</td><td class="mono">${r.createdAt}</td></tr>`).join('')}
+      </tbody></table>
+    </div>
+  </div>`);
+
+  let repeatFlag = false;
+  wrap.querySelector('#btnReportAgain').onclick = ()=>{ repeatFlag = true; toast('已切换到“重复举报”演示场景'); };
+
+  wrap.querySelector('#btnReportSubmit').onclick = ()=>{
+    if(!requireVerified('提交举报')) return;
+    const hint = wrap.querySelector('#repHint');
+    const imgs = parseInt(wrap.querySelector('#repImgs').value,10);
+    if(repeatFlag){
+      hint.innerHTML = `<div class="note err"><b>举报被拒绝（BR-12 / SMRP-01-ST-26）</b>：您已在 24 小时内对同一被举报对象提交过举报。系统不受理重复举报，不生成新的举报单，被举报对象状态不变。</div>`;
+      toast('举报被拒绝：24 小时内不可重复举报','err'); return;
+    }
+    if(!(imgs>=1)){
+      hint.innerHTML = `<div class="note err"><b>举报被拒绝</b>：请至少上传 1 张证据截图（FR-09-01）。不生成举报单。</div>`;
+      toast('举报被拒绝：缺少证据材料','err'); return;
+    }
+    const id = 'RP-20261010-' + String(STATE.reports.length+5).padStart(3,'0');
+    STATE.reports.unshift({id, type:wrap.querySelector('#repType').value, target:wrap.querySelector('#repTarget').value,
+      status:'待受理', desc:wrap.querySelector('#repDesc').value, reporter:'本人', createdAt:'2026-10-10 11:30'});
+    hint.innerHTML = `<div class="note ok"><b>举报已受理（SMRP-01-ST-26）</b>：举报单 <span class="mono">${id}</span> 状态为“待受理”，已进入审核员处理队列；已向被举报人发送知情通知（<b>不披露举报人身份</b>）。（模拟）</div>`;
+    toast('举报已提交，状态：待受理','ok'); render();
+  };
+
+  wrap.querySelector('#btnAppeal').onclick = ()=>{
+    if(!requireVerified('提交申诉')) return;
+    const hint = wrap.querySelector('#apHint');
+    if(wrap.querySelector('#apWindow').value==='closed'){
+      hint.innerHTML = `<div class="note err"><b>申诉被拒绝（BR-14 / SMRP-01-ST-31）</b>：处置生效已超过 7 日，申诉期届满，系统不再受理。原处置维持并归档。</div>`;
+      toast('申诉被拒绝：申诉期已届满','err'); return;
+    }
+    hint.innerHTML = `<div class="note ok"><b>申诉已受理（SMRP-01-ST-31）</b>：已生成申诉单并通知平台管理员；举报单状态变为“申诉复核中”。（模拟）</div>`;
+    toast('申诉已提交，状态：申诉复核中','ok');
+  };
+  return wrap;
+}
+
+/* ---------------------- 页面：商品审核 ---------------------- */
+function renderAudit(){
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>商品审核队列（UC-01-21）</h2>
+      <div class="note info">
+        <b>审核依据（BR-01 / BR-03 / BR-04 / BR-05）</b>：命中受限类目、图文不符、图片不可辨认、标题或描述含联系方式、重复发布同一物品，
+        满足任一情形即审核不通过；不通过时必须填写驳回理由，理由对卖家可见（FR-09-05）。
+      </div>
+      <table><thead><tr><th>商品编号</th><th>标题</th><th>卖家</th><th>风险等级</th><th>已等待</th><th>操作</th></tr></thead>
+      <tbody id="auditBody"></tbody></table>
+      <div id="auditHint"></div>
+    </div>
+    <div class="panel">
+      <h2>审核留痕（QA-14）</h2>
+      <div class="mono">每条审核记录包含：审核编号、审核对象类型、审核结论、驳回理由、审核人、审核时间。</div>
+      <div class="note" style="margin-top:10px"><b>权限约束（PM-01）</b>：审核员不可修改商品价格，不可直接执行处置；处置须由平台管理员在“举报处置”页作出并留痕。</div>
+    </div>
+  </div>`);
+  const paint = ()=>{
+    wrap.querySelector('#auditBody').innerHTML = STATE.auditQueue.map(t=>`<tr>
+      <td class="mono">${t.id}</td><td>${t.title}</td><td>${t.seller}</td>
+      <td>${t.risk==='普通'?'<span class="tag t-gray">普通</span>':'<span class="tag t-red">'+t.risk+'</span>'}</td>
+      <td class="mono">${t.wait}</td>
+      <td><button class="btn" data-pass="${t.id}">通过</button><button class="btn ghost-danger" data-reject="${t.id}">不通过</button></td></tr>`).join('')
+      || `<tr><td colspan="6">审核队列为空</td></tr>`;
+    wrap.querySelectorAll('[data-pass]').forEach(b=>b.onclick=()=>decide(b.dataset.pass,'通过'));
+    wrap.querySelectorAll('[data-reject]').forEach(b=>b.onclick=()=>decide(b.dataset.reject,'不通过'));
+  };
+  const decide = (id, verdict)=>{
+    const idx = STATE.auditQueue.findIndex(t=>t.id===id);
+    const t = STATE.auditQueue[idx];
+    const hint = wrap.querySelector('#auditHint');
+    if(verdict==='通过'){
+      const it = findItem(id); if(it) it.status='已上架';
+      STATE.auditQueue.splice(idx,1);
+      hint.innerHTML = `<div class="note ok"><b>审核通过（SMI-01-ST-03）</b>：商品 <span class="mono">${id}</span> 状态置为“已上架”，对外可被检索；已写入审核留痕（审核人：商品审核员A，时间 2026-10-10 11:40，结论：通过）；已通过 IF-04 通知卖家。（模拟）</div>`;
+      toast('审核通过：商品已上架','ok');
+    } else {
+      const reason = prompt('请填写驳回理由（FR-09-05 要求驳回理由必填）：','命中受限类目（BR-01）：处方药品不允许在平台交易。');
+      if(reason===null) { toast('已取消，商品状态保持“待审核”'); return; }
+      if(!reason.trim()){
+        hint.innerHTML = `<div class="note err"><b>驳回被拒绝</b>：未填写驳回理由。商品状态<b>保持“待审核”</b>，审核任务不关闭。</div>`;
+        toast('驳回被拒绝：理由必填','err'); return;
+      }
+      const it = findItem(id); if(it) it.status='已驳回';
+      STATE.auditQueue.splice(idx,1);
+      hint.innerHTML = `<div class="note"><b>审核不通过（SMI-01-ST-04）</b>：商品 <span class="mono">${id}</span> 状态置为“已驳回”；驳回理由“${reason}”对卖家可见；已写入审核留痕并通知卖家。卖家可修改后重新提交（SMI-01-ST-05）。（模拟）</div>`;
+      toast('审核不通过：商品已驳回','');
+    }
+    paint();
+  };
+  paint();
+  return wrap;
+}
+
+/* ---------------------- 页面：举报处置（管理员） ---------------------- */
+function renderModerate(){
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>举报处理与违规处置（UC-01-22 / UC-01-23）</h2>
+      <div class="note info">
+        <b>处置依据（BR-13 违规分级）</b>：① 轻微 → 警告并限期整改；② 一般 → 下架商品或限制发布与咨询 7 日；
+        ③ 严重 → 下架全部在售商品 + 限制 30 日；④ 极其严重 → 封禁账号。<br>
+        <b>留痕强制（FR-09-07 / QA-14）</b>：处置必须填写依据条目，并记录处置编号、类型、依据条目、执行人、执行时间与起止期限。
+      </div>
+      <table><thead><tr><th>举报编号</th><th>类型</th><th>被举报对象</th><th>举报状态</th><th>提交时间</th><th>操作</th></tr></thead>
+      <tbody id="modBody"></tbody></table>
+    </div>
+    <div class="panel">
+      <h2>处置记录（处置留痕）</h2>
+      <table><thead><tr><th>处置编号</th><th>处置类型</th><th>对象</th><th>依据条目</th><th>执行人</th><th>执行时间</th><th>起止期限</th></tr></thead><tbody>
+      ${STATE.sanctions.map(s=>`<tr><td class="mono">${s.id}</td><td>${s.type}</td><td>${s.target}</td><td class="mono">${s.rule}</td><td>${s.operator}</td><td class="mono">${s.time}</td><td class="mono">${s.period}</td></tr>`).join('')}
+      </tbody></table>
+      <div class="note" style="margin-top:10px"><b>申诉处理（BR-14）</b>：被处置人可在 7 日内申诉；申诉成立时，管理员改判并同步恢复商品或账号状态（SMI-01-ST-13 / SMU-01-ST-42 / SMRP-01-ST-33）。</div>
+      <button class="btn ghost" id="btnAppealRuling">演示：申诉成立 → 改判并恢复状态</button>
+      <div id="modHint"></div>
+    </div>
+  </div>`);
+  const paint = ()=>{
+    wrap.querySelector('#modBody').innerHTML = STATE.reports.map(r=>`<tr>
+      <td class="mono">${r.id}</td><td>${r.type}</td><td>${r.target}</td><td>${tag(r.status)}</td><td class="mono">${r.createdAt}</td>
+      <td>
+        <button class="btn ghost" data-ok="${r.id}">认定违规成立</button>
+        <button class="btn ghost" data-no="${r.id}">不构成违规</button>
+      </td></tr>`).join('');
+    wrap.querySelectorAll('[data-no]').forEach(b=>b.onclick=()=>{
+      const r = STATE.reports.find(x=>x.id===b.dataset.no); r.status='已驳回';
+      wrap.querySelector('#modHint').innerHTML = `<div class="note"><b>认定不构成违规（SMRP-01-ST-29）</b>：举报单 <span class="mono">${r.id}</span> 置为“已驳回”（终态）；被举报对象的商品/账号状态<b>保持原状</b>，不产生处置记录；已通知双方结论。（模拟）</div>`;
+      toast('已驳回：被举报对象状态不变',''); paint();
+    });
+    wrap.querySelectorAll('[data-ok]').forEach(b=>b.onclick=()=>{
+      const r = STATE.reports.find(x=>x.id===b.dataset.ok);
+      const rule = prompt('请填写依据条目（FR-09-07 强制要求，例如 BR-13②）：','BR-13②');
+      if(rule===null) return;
+      if(!rule.trim()){
+        wrap.querySelector('#modHint').innerHTML = `<div class="note err"><b>处置被拒绝</b>：未填写依据条目。举报单状态<b>保持“核实中”</b>，不产生处置记录。</div>`;
+        toast('处置被拒绝：依据条目必填','err'); return;
+      }
+      const level = prompt('请选择处置等级（1 警告 / 2 下架或限制7日 / 3 下架全部+限制30日 / 4 封禁）：','2');
+      if(level===null) return;
+      const map = {'1':{t:'警告并限期整改', it:'已上架', acc:'正常', period:'整改期 7 日'},
+                   '2':{t:'下架商品 + 限制发布与咨询 7 日', it:'已下架', acc:'已限权', period:'2026-10-10 至 2026-10-17'},
+                   '3':{t:'下架全部商品 + 限制 30 日', it:'已冻结', acc:'已限权', period:'2026-10-10 至 2026-11-09'},
+                   '4':{t:'封禁账号', it:'已冻结', acc:'已封禁', period:'长期（需人工复核解除）'}}[String(level).trim()] || {t:'警告并限期整改', it:'已上架', acc:'正常', period:'整改期 7 日'};
+      r.status='已处置';
+      const sid = 'SC-20261010-' + String(STATE.sanctions.length+1).padStart(3,'0');
+      STATE.sanctions.unshift({id:sid, type:map.t, target:r.target, rule, operator:'管理员A', time:'2026-10-10 11:50', period:map.period, status:'已处置'});
+      const it = STATE.items.find(i=>r.target.includes(i.id)); if(it) it.status = map.it;
+      wrap.querySelector('#modHint').innerHTML = `<div class="note ok"><b>处置已执行（SMRP-01-ST-30）</b>：举报单置为“已处置”；商品状态置为“${map.it}”（SMI-01-ST-11/12）；账号状态置为“${map.acc}”（SMU-01-ST-40/41）；处置留痕已写入（处置编号 <span class="mono">${sid}</span>，依据 ${rule}，执行人 管理员A，期限 ${map.period}）；已通知双方，并提示被处置人可在 7 日内申诉。（模拟）</div>`;
+      toast('处置已执行并留痕','ok');
+      render();
+    });
+  };
+  paint();
+  wrap.querySelector('#btnAppealRuling').onclick = ()=>{
+    const s = STATE.sanctions[0];
+    if(!s){ toast('暂无处置记录可演示',''); return; }
+    const it = STATE.items.find(i=>i.id==='IT-1005'); if(it) it.status='已上架';
+    wrap.querySelector('#modHint').innerHTML = `<div class="note ok"><b>申诉成立，已改判（SMRP-01-ST-33 / SMI-01-ST-13）</b>：撤销对 ${s.target} 的处置；商品由“已下架/已冻结”恢复为“已上架”；账号由“已限权/已封禁”恢复为“正常”（SMU-01-ST-42）；已写入改判留痕并通知双方。（模拟）</div>`;
+    toast('申诉成立：已改判并恢复状态','ok'); render();
+  };
+  return wrap;
+}
+
+/* ---------------------- 页面：数据看板 ---------------------- */
+function renderDashboard(){
+  const items = STATE.items.length;
+  const listed = STATE.items.filter(i=>i.status==='已上架').length;
+  const booked = STATE.items.filter(i=>i.status==='已被预订').length;
+  const sold = STATE.items.filter(i=>i.status==='已售出').length;
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>数据统计看板（UC-01-24 / FR-10）</h2>
+      <div class="note info">
+        指标由定时器每日汇总生成（FR-10-05），保留最近 12 个月；统计值不接受人工直接修改（DD-26 / EX-10）。
+        看板为聚合数据，单个用户不可被识别（DQ-05）。
+      </div>
+      <div class="cards" style="margin-top:12px">
+        <div class="stat"><div class="v">${items}</div><div class="k">商品总量</div></div>
+        <div class="stat"><div class="v">${listed}</div><div class="k">在售（已上架）</div></div>
+        <div class="stat"><div class="v">${booked}</div><div class="k">已被预订</div></div>
+        <div class="stat"><div class="v">${sold}</div><div class="k">已售出</div></div>
+      </div>
+      <div class="cards" style="margin-top:12px">
+        <div class="stat"><div class="v">${STATE.orders.length}</div><div class="k">订单创建量</div></div>
+        <div class="stat"><div class="v">${STATE.orders.filter(o=>o.status==='已完成').length}</div><div class="k">订单完成量</div></div>
+        <div class="stat"><div class="v">${STATE.orders.filter(o=>o.status==='已取消').length}</div><div class="k">订单取消量</div></div>
+        <div class="stat"><div class="v">${STATE.orders.filter(o=>o.status==='纠纷中').length}</div><div class="k">纠纷量</div></div>
+      </div>
+      <div class="cards" style="margin-top:12px">
+        <div class="stat"><div class="v">${STATE.reports.length}</div><div class="k">举报量</div></div>
+        <div class="stat"><div class="v">${STATE.reports.filter(r=>r.status==='已处置').length}</div><div class="k">认定违规量</div></div>
+        <div class="stat"><div class="v">${STATE.sanctions.length}</div><div class="k">处置量</div></div>
+        <div class="stat"><div class="v">0</div><div class="k">申诉量</div></div>
+      </div>
+      <div class="note" style="margin-top:14px">
+        <b>成功指标（教学模拟候选值，见主报告 2.3）</b>：SM-01 有效浏览—咨询转化率 ≥8%；SM-02 审核时长中位数 ≤4 小时；
+        SM-03 成交率 ≥35%；SM-04 纠纷率 ≤2%；SM-05 违规处置及时率 ≥95%；SM-06 活跃用户占比 ≥20%。<b>除 SM-05 外均待确认。</b>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>版本与新鲜度</h2>
+      <div class="mono">数据生成时间：2026-10-10 00:05（每日定时汇总）　｜　统计周期：近 7 日　｜　维度：全部</div>
+      <div class="note" style="margin-top:10px"><b>异常处理（EX-10）</b>：若某日汇总任务失败，看板标注该日数据缺失并告警，<b>不使用估算值填充</b>；指标出现异常突变时标注“待复核”。</div>
+    </div>
+  </div>`);
+  return wrap;
+}
+
+/* ---------------------- 页面：信用档案 ---------------------- */
+function renderCredit(){
+  const wrap = el(`<div>
+    <div class="panel">
+      <h2>信用档案（UC-01-04 / FR-02-05～FR-02-07）</h2>
+      <div class="grid2">
+        <div>
+          <div class="kv">
+            <div class="k">用户昵称</div><div>本人</div>
+            <div class="k">学院</div><div>数学学院</div>
+            <div class="k">认证状态</div><div>${role()==='guest'? tag('未认证') : tag('正常')}</div>
+            <div class="k">账号状态</div><div>${tag(role()==='guest'?'未认证':'正常')}</div>
+            <div class="k">成交次数</div><div>3</div>
+            <div class="k">平均评分</div><div>4.7</div>
+            <div class="k">好评 / 差评</div><div>3 / 0</div>
+            <div class="k">违规次数</div><div>0</div>
+          </div>
+          <div class="note info" style="margin-top:12px">
+            <b>展示范围控制（FR-02-07 / QA-07）</b><br>
+            · 本人查看：可见完整记录与评价明细；<br>
+            · 他人查看：仅可见成交次数、平均评分、违规次数；<br>
+            · 任何角色均不可见学号、真实姓名与联系方式。
+          </div>
+        </div>
+        <div>
+          <h3>收到的评价</h3>
+          <table><thead><tr><th>评价编号</th><th>评分</th><th>内容</th><th>展示方式</th></tr></thead><tbody>
+          ${STATE.reviews.map(r=>`<tr><td class="mono">${r.id}</td><td>${r.score} 分</td><td>${r.content}</td><td>${r.anon?'匿名':'实名'}</td></tr>`).join('')}
+          </tbody></table>
+          <h3>被处置记录</h3>
+          <table><thead><tr><th>处置编号</th><th>类型</th><th>依据</th><th>期限</th></tr></thead><tbody>
+          ${STATE.sanctions.map(s=>`<tr><td class="mono">${s.id}</td><td>${s.type}</td><td class="mono">${s.rule}</td><td class="mono">${s.period}</td></tr>`).join('') || '<tr><td colspan="4">无</td></tr>'}
+          </tbody></table>
+        </div>
+      </div>
+    </div>
+  </div>`);
+  return wrap;
+}
+
+/* ---------------------- 启动 ---------------------- */
+$('#roleSwitch').onchange = ()=>{ SESSION.lastAction='role switch'; render(); toast('已切换登录角色：'+$('#roleLabel').textContent); };
+
+/* 按 demo 参数预置走查场景（仅用于界面走查取证，不影响业务规则结论） */
+function applyDemoPreset(){
+  const d = SESSION.demo;
+  if(!d) return;
+  if(d==='buy-own'){ SESSION.openItemId='IT-1004'; }                       /* BR-06 不得自购，IT-1004 为“本人”发布但状态为待审核 */
+  if(d==='banned'){ SESSION.openItemId='IT-1005'; }                       /* BR-01 受限类目示例 */
+  if(d==='nohandover'){ const o=findOrder(SESSION.openOrderId||'OR-20261009-007'); if(o) delete o._handover; }
+  if(d==='repeat-report'){ setTimeout(()=>{ const b=document.querySelector('#btnReportAgain'); if(b) b.click(); const s=document.querySelector('#btnReportSubmit'); if(s) s.click(); }, 60); }
+  if(d==='closed-window'){ setTimeout(()=>{ const s=document.querySelector('#rWindow'); if(s) s.value='closed'; const b=document.querySelector('#btnReview'); if(b) b.click(); }, 60); }
+  if(d==='dispute-window'){ setTimeout(()=>{ const s=document.querySelector('#rWindow'); if(s) s.value='dispute'; const b=document.querySelector('#btnReview'); if(b) b.click(); }, 60); }
+  if(d==='appeal-closed'){ setTimeout(()=>{ const s=document.querySelector('#apWindow'); if(s) s.value='closed'; const b=document.querySelector('#btnAppeal'); if(b) b.click(); }, 60); }
+  if(d==='appeal-open'){ setTimeout(()=>{ const b=document.querySelector('#btnAppeal'); if(b) b.click(); }, 60); }
+  if(d==='audit-reject'){ setTimeout(()=>{ const b=document.querySelector('[data-reject]'); if(b) b.click(); }, 60); }
+  if(d==='mod-reject'){ setTimeout(()=>{ const b=document.querySelector('[data-no]'); if(b) b.click(); }, 60); }
+  if(d==='absence'){ SESSION.openOrderId='OR-20261010-001'; }
+}
+applyDeepLink();
+applyDemoPreset();
+render();
+</script>
+</body>
+</html>
