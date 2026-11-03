@@ -1,0 +1,1 @@
+package com.campus.trade.repo; import com.campus.trade.domain.Favorite; import org.springframework.data.jpa.repository.JpaRepository; import java.util.*; public interface FavoriteRepository extends JpaRepository<Favorite,String>{Optional<Favorite> findByUserIdAndItemId(String userId,String itemId); List<Favorite> findByUserId(String userId);}

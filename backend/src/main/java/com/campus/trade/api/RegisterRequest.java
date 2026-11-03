@@ -1,0 +1,1 @@
+package com.campus.trade.api; import jakarta.validation.constraints.*; public record RegisterRequest(@NotBlank String studentId,@NotBlank @Size(min=2,max=16) String nickname,@NotBlank String realName,@NotBlank String college,@NotBlank @Size(min=8,max=72) String password){}

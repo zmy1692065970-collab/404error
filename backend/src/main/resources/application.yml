@@ -1,0 +1,17 @@
+spring:
+  profiles:
+    default: demo
+  jackson:
+    default-property-inclusion: non_null
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        format_sql: false
+server:
+  port: 8080
+app:
+  jwt-secret: "campus-trade-demo-secret-key-change-in-production-0123456789"
+  jwt-expiration-minutes: 120

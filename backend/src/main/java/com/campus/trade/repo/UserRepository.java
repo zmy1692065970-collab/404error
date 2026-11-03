@@ -1,0 +1,1 @@
+package com.campus.trade.repo; import com.campus.trade.domain.UserAccount; import org.springframework.data.jpa.repository.JpaRepository; import java.util.*; public interface UserRepository extends JpaRepository<UserAccount,String>{Optional<UserAccount> findByStudentId(String studentId);}

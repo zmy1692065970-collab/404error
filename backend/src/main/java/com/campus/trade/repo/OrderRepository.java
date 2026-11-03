@@ -1,0 +1,1 @@
+package com.campus.trade.repo; import com.campus.trade.domain.OrderTicket; import org.springframework.data.jpa.repository.JpaRepository; import java.util.*; public interface OrderRepository extends JpaRepository<OrderTicket,String>{List<OrderTicket> findByBuyerIdOrSellerIdOrderByCreatedAtDesc(String buyer,String seller);}
