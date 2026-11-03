@@ -6,7 +6,7 @@
 
 **Architecture:** backend/ Spring Boot REST API；frontend/ Vue SPA；database/ 原始数据库及增补迁移；scripts/ Windows 启动工具。
 
-**Tech Stack:** Java 17, Spring Boot 3.3.5, MyBatis-Plus 3.5.7, Lombok 1.18.34, MySQL 8, Vue 3.5, Element Plus 2.8, Vite 5.4, pnpm 9.
+**Tech Stack:** Java 17, Spring Boot 3.3.5, Spring Data JPA（首版实现），MyBatis-Plus 3.5.7（迁移预留），Lombok 1.18.34, MySQL 8, Vue 3.5, Element Plus 2.8, Vite 5.4, pnpm 9.
 
 ## Global Constraints
 
@@ -33,3 +33,4 @@
 - [ ] 原始 SQL 保留，增补兼容性迁移，补齐本地启动与 MySQL 切换说明。
 - [ ] 启动实际应用验证关键 API 与浏览器交互，修正接口差异。
 - [ ] 独立审查并修复首版关键缺陷，提供已完成范围与后续范围。
+

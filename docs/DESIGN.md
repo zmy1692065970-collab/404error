@@ -4,7 +4,7 @@
 
 ## 首版方案
 
-采用前后端分离的单体应用。Vue 3.5 + Element Plus 2.8 + Vite 5.4 提供中文校园集市；Java 17 + Spring Boot 3.3.5 + MyBatis-Plus 3.5.7 提供 REST API。保留原始 24 表 SQL。默认 H2 文件数据库方便直接体验，MySQL 配置连接 campus_trade，额外迁移补充原设计缺少的密码和角色字段。
+采用前后端分离的单体应用。Vue 3.5 + Element Plus 2.8 + Vite 5.4 提供中文校园集市；Java 17 + Spring Boot 3.3.5 提供 REST API；MyBatis-Plus 3.5.7 依赖已保留，首版持久化先以 Spring Data JPA 完成闭环，方便后续按课程要求迁移 Mapper。保留原始 24 表 SQL。默认 H2 文件数据库方便直接体验，MySQL 配置连接 campus_trade，额外迁移补充原设计缺少的密码和角色字段。
 
 备选方案为仅做静态原型或一次铺开完整治理系统。首版选择真实核心交易闭环，使页面操作能持久化，又方便逐步补全教学系统。首版不宣称通过全部 42 条需求验收。
 
@@ -24,3 +24,4 @@
 ## 接口与验证
 
 统一返回 {code,message,data}，成功 code=0。JWT Bearer 身份、服务端角色和归属校验、参数验证、事务状态转换。通过 Spring 集成测试验证认证/审核/订单/越权与评价约束，前端生产构建和实际浏览器验证页面操作。仅演示环境初始化测试账号，MySQL 正式模式不自动写入演示数据。
+
