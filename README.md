@@ -63,7 +63,8 @@ MySQL 模式不会自动写入演示账号；需要通过注册接口或项目�
 
 ```powershell
 cd backend
-mvn spring-boot:run '-Dspring-boot.run.profiles=demo'
+mvn package '-DskipTests'
+java -jar target/campus-trade-0.1.0.jar --spring.profiles.active=demo
 ```
 
 另开一个 PowerShell：

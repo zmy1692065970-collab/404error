@@ -24,7 +24,7 @@ if ($InstallFrontend -or -not (Test-Path (Join-Path $frontendRoot 'node_modules'
     try { pnpm install } finally { Pop-Location }
 }
 
-$backendCommand = "Set-Location -LiteralPath '$backendRoot'; mvn spring-boot:run '-Dspring-boot.run.profiles=demo'"
+$backendCommand = "Set-Location -LiteralPath '$backendRoot'; mvn package '-DskipTests'; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }; java -jar target/campus-trade-0.1.0.jar --spring.profiles.active=demo"
 $frontendCommand = "`$env:VITE_API_BASE='http://localhost:8080/api'; Set-Location -LiteralPath '$frontendRoot'; pnpm dev"
 Start-Process -FilePath 'powershell.exe' -WorkingDirectory $backendRoot -ArgumentList @('-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', $backendCommand) | Out-Null
 Start-Process -FilePath 'powershell.exe' -WorkingDirectory $frontendRoot -ArgumentList @('-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', $frontendCommand) | Out-Null
