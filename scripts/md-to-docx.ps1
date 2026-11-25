@@ -1,16 +1,15 @@
-﻿# 把评价单 md 转成 docx，版式照组员提交的《丙-高质量编码评价能力课堂实践v2.docx》
+﻿# 把评价单 md 转成 docx。版式基准取自组员那份《丙-高质量编码评价能力课堂实践v2.docx》，
+# 按需求调整：正文不加粗、标题加粗、增加二级小标题与分点、分点带悬挂缩进。
 # 用法：.\scripts\md-to-docx.ps1 -Source "docs\xxx.md" -Target "docs\xxx.docx"
 #
-# 从她那份 docx 里读出的实际参数：
-#   页面      A4 11906x16838，上/下 1417，左/右 1474，docGrid linePitch 360
-#   标题      黑体 加粗 18pt(sz36)  居中  段后 280
-#   信息行    宋体 加粗 11pt(sz22)  段后 80  行距 288 auto
-#   代码清单  宋体 不加粗 11pt(sz22) 段后 40 行距 288 auto
-#   小标题    黑体 加粗 14pt(sz28)  段前 280 段后 120 行距 336
-#   附录A     黑体 加粗 14pt  另起一页 段前 320
-#   附录B     黑体 加粗 14pt  段前 320
-#   正文      宋体 加粗 11pt  段前 0 段后 120 行距 360 首行缩进 442(2字符)
-#   代码行    宋体 不加粗 10pt(sz20) 段前0 段后0 行距 240 左缩进 0
+# 标记约定（写在 md 里）：
+#   第 1 行            -> 文档大标题（黑体加粗 18pt 居中）
+#   "## xxx"           -> 一级标题（黑体加粗 14pt）
+#   "### xxx"          -> 二级标题（黑体加粗 12pt）
+#   "- xxx" / "1) xxx" -> 分点（宋体 11pt，悬挂缩进）
+#   "backend/src/..."  -> 代码清单标题行（宋体 11pt 加粗）
+#   "26: ..."          -> 代码行（宋体 10pt，单倍行距）
+#   其余               -> 正文（宋体 11pt 不加粗，首行缩进两字）
 param(
     [Parameter(Mandatory = $true)][string]$Source,
     [Parameter(Mandatory = $true)][string]$Target
@@ -44,45 +43,57 @@ function Para([string]$text, [string]$kind)
         }
         'info'
         {
-            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:b/><w:sz w:val="22"/></w:rPr>'
-            $pPr = '<w:pPr><w:spacing w:after="80" w:line="288" w:lineRule="auto"/></w:pPr>'
+            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:sz w:val="22"/></w:rPr>'
+            $pPr = '<w:pPr><w:spacing w:after="60" w:line="300" w:lineRule="auto"/></w:pPr>'
         }
         'path'
         {
-            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:b w:val="0"/><w:sz w:val="22"/></w:rPr>'
-            $pPr = '<w:pPr><w:spacing w:after="40" w:line="288" w:lineRule="auto"/></w:pPr>'
+            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:sz w:val="22"/></w:rPr>'
+            $pPr = '<w:pPr><w:spacing w:after="20" w:line="288" w:lineRule="auto"/><w:ind w:left="420"/></w:pPr>'
         }
-        'head'
+        'h1'
         {
             $rPr = '<w:rPr><w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体"/><w:b/><w:sz w:val="28"/></w:rPr>'
-            $pPr = '<w:pPr><w:spacing w:before="280" w:after="120" w:line="336" w:lineRule="auto"/></w:pPr>'
+            $pPr = '<w:pPr><w:spacing w:before="280" w:after="120" w:line="336" w:lineRule="auto"/><w:outlineLvl w:val="0"/></w:pPr>'
+        }
+        'h2'
+        {
+            $rPr = '<w:rPr><w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体"/><w:b/><w:sz w:val="24"/></w:rPr>'
+            $pPr = '<w:pPr><w:spacing w:before="180" w:after="80" w:line="320" w:lineRule="auto"/><w:outlineLvl w:val="1"/></w:pPr>'
         }
         'appendixA'
         {
             $rPr = '<w:rPr><w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体"/><w:b/><w:sz w:val="28"/></w:rPr>'
-            $pPr = '<w:pPr><w:pageBreakBefore/><w:spacing w:before="320"/></w:pPr>'
+            $pPr = '<w:pPr><w:pageBreakBefore/><w:spacing w:before="320" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr>'
         }
         'appendixB'
         {
             $rPr = '<w:rPr><w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体"/><w:b/><w:sz w:val="28"/></w:rPr>'
-            $pPr = '<w:pPr><w:spacing w:before="320"/></w:pPr>'
+            $pPr = '<w:pPr><w:spacing w:before="320" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr>'
+        }
+        'bullet'
+        {
+            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:sz w:val="22"/></w:rPr>'
+            $pPr = '<w:pPr><w:spacing w:before="0" w:after="70" w:line="340" w:lineRule="auto"/><w:ind w:left="884" w:hanging="442"/></w:pPr>'
         }
         'code'
         {
-            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:b w:val="0"/><w:sz w:val="20"/></w:rPr>'
-            $pPr = '<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0"/></w:pPr>'
+            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:sz w:val="20"/></w:rPr>'
+            $pPr = '<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="420"/></w:pPr>'
+        }
+        'codelabel'
+        {
+            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:b/><w:sz w:val="22"/></w:rPr>'
+            $pPr = '<w:pPr><w:spacing w:before="180" w:after="60" w:line="300" w:lineRule="auto"/></w:pPr>'
         }
         default
         {
-            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:b/><w:sz w:val="22"/></w:rPr>'
+            $rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体"/><w:sz w:val="22"/></w:rPr>'
             $pPr = '<w:pPr><w:spacing w:before="0" w:after="120" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="442" w:firstLineChars="200"/></w:pPr>'
         }
     }
     return "<w:p>$pPr<w:r>$rPr<w:t xml:space=""preserve"">$(Esc $text)</w:t></w:r></w:p>"
 }
-
-# 四个一级标题用精确文本判断，避免把"1. 缺通知……"这种正文条目误判成标题
-$headTexts = @('1. 这段代码如何执行？', '2. 我选择检查的质量要求是什么？', '3. 我的判断是什么？', '4. 如何验证？')
 
 $lines = [IO.File]::ReadAllLines($srcPath, [Text.UTF8Encoding]::new($false))
 $paras = New-Object System.Collections.Generic.List[string]
@@ -95,35 +106,55 @@ foreach ($raw in $lines)
 
     if ($isFirstContent)
     {
-        $paras.Add((Para $line 'title'))
+        $paras.Add((Para ($line.Trim()) 'title'))
         $isFirstContent = $false
-        continue
-    }
-
-    if ($headTexts -contains $line.Trim())
-    {
-        $paras.Add((Para $line 'head'))
-        continue
-    }
-
-    if ($line -match '^附录\s*A') { $paras.Add((Para $line 'appendixA')); continue }
-    if ($line -match '^附录\s*B') { $paras.Add((Para $line 'appendixB')); continue }
-
-    if ($line -match '^姓名/学号' -or $line -match '^代码基线与检查对象' -or $line -match '^我的测试分支' -or $line -match '^需求依据')
-    {
-        $paras.Add((Para $line 'info'))
         continue
     }
 
     if ($line -match '^backend/src/')
     {
-        $paras.Add((Para $line 'path'))
+        $paras.Add((Para $line 'codelabel'))
         continue
     }
 
     if ($line -match '^\d+:\s')
     {
         $paras.Add((Para $line 'code'))
+        continue
+    }
+
+    if ($line -match '^##\s+')
+    {
+        $txt = $line -replace '^##\s+', ''
+        if ($txt -match '^附录\s*A') { $paras.Add((Para $txt 'appendixA')) }
+        elseif ($txt -match '^附录\s*B') { $paras.Add((Para $txt 'appendixB')) }
+        else { $paras.Add((Para $txt 'h1')) }
+        continue
+    }
+
+    if ($line -match '^###\s+')
+    {
+        $txt = $line -replace '^###\s+', ''
+        $paras.Add((Para $txt 'h2'))
+        continue
+    }
+
+    if ($line -match '^[-*]\s+')
+    {
+        $txt = '· ' + ($line -replace '^[-*]\s+', '')
+        $paras.Add((Para $txt 'bullet'))
+        continue
+    }
+
+    if ($line -match '^\d+\)\s+')
+    {
+        $paras.Add((Para $line 'bullet'))
+        continue
+    }
+
+    if ($line -match '^姓名/学号' -or $line -match '^代码基线与检查对象' -or $line -match '^我的测试分支' -or $line -match '^检查的文件与行号' -or $line -match '^需求依据')
+    {
+        $paras.Add((Para $line 'info'))
         continue
     }
 
@@ -143,7 +174,7 @@ $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
 '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
 '<w:docDefaults><w:rPrDefault><w:rPr>' +
 '<w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="Times New Roman"/>' +
-'<w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault>' +
+'<w:sz w:val="22"/><w:szCs w:val="22"/><w:b w:val="0"/></w:rPr></w:rPrDefault>' +
 '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault>' +
 '</w:docDefaults></w:styles>'
 
