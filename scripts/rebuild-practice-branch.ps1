@@ -154,6 +154,34 @@ try
         }
     }
 
+    # ---- 3.5) 检查基准分支里构建/配置文件是否齐全（缺则从本项目补）----
+    Write-Host ''
+    Write-Host '--- 检查构建与配置文件 ---'
+    $fullTree = git ls-tree -r --name-only $base
+    $needed = @(
+        "$moduleRoot/pom.xml",
+        "$moduleRoot/src/main/resources/application.properties",
+        "$moduleRoot/src/main/resources/application-demo.properties",
+        "$moduleRoot/src/main/resources/application-mysql.properties"
+    )
+    $missing = @()
+    foreach ($n in $needed)
+    {
+        if ($fullTree -contains $n) { Write-Host ("  {0,-60} 已存在" -f $n) }
+        else { Write-Host ("  {0,-60} 缺失，稍后补入" -f $n); $missing += $n }
+    }
+
+    # 核对源项目里是否有这些文件可用于补入
+    foreach ($n in $missing)
+    {
+        $localSrc = Join-Path $src ($n -replace '/', '\')
+        if (-not (Test-Path $localSrc))
+        {
+            throw "基准分支缺少 $n ，且本项目里也没有该文件，无法补入。请把这个情况告诉助手。"
+        }
+    }
+
+
     # ---- 4) 判断文档目录用哪个名字 ----
     $tree = git ls-tree --name-only $base
     $docDir = if ($tree -contains '文档') { '文档' } elseif ($tree -contains 'docs') { 'docs' } else { '文档' }
@@ -182,6 +210,22 @@ try
     {
         Write-Host '清理误建的 backend 目录'
         Remove-Item (Join-Path $GroupRepo 'backend') -Recurse -Force
+    }
+
+    # ---- 5.5) 补入基准分支缺失的构建/配置文件 ----
+    if ($missing.Count -gt 0)
+    {
+        Write-Host ''
+        Write-Host '--- 补入缺失的构建与配置文件 ---'
+        foreach ($n in $missing)
+        {
+            $localSrc = Join-Path $src ($n -replace '/', '\')
+            $dst = Join-Path $GroupRepo ($n -replace '/', '\')
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) -ErrorAction Stop | Out-Null
+            Copy-Item $localSrc $dst -Force -ErrorAction Stop
+            if (-not (Test-Path $dst)) { throw "补入失败：$dst" }
+            Write-Host ("  {0} 已补入" -f $n)
+        }
     }
 
     # ---- 6) 拷入测试 ----
