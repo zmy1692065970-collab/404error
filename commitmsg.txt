@@ -1,8 +1,0 @@
-scripts(jia): 新增同步到组员仓库的脚本（含 BOM，兼容 PowerShell 5.1）
-
-- scripts/sync-jia-to-group-repo.ps1：把测试与文档同步到组员仓库并建分支
-  仅在缺失时补 pom/配置文件，不覆盖已有文件
-  建分支前校验，禁止在游离 HEAD 提交
-  不代推送，只给出 push 命令
-- push-to-github.ps1 同样转为 UTF-8 with BOM
-- .gitignore 排除临时/模拟仓库目录
