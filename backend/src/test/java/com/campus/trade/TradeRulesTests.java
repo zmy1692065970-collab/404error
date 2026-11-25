@@ -160,4 +160,44 @@ class TradeRulesTests
     {
         mvc.perform(get("/api/orders")).andExpect(status().isForbidden());
     }
+
+    /** 完整交付链路：卖家确认 → 卖家登记交付 → 买家确认收货，订单完成且商品置为 SOLD（FR-06-04） */
+    @Test
+    void buyerCompletesAfterHandoverAndItemBecomesSold() throws Exception
+    {
+        Session seller = register("20269013");
+        Session buyer = register("20269014");
+        Item item = listedItem(seller.userId());
+        String orderId = createOrder(buyer, item.getId());
+        mvc.perform(post("/api/orders/" + orderId + "/seller-confirm").header("Authorization", "Bearer " + seller.token())).andExpect(status().isOk());
+        String handover = mapper.writeValueAsString(Map.of("actualDeliveryTime", "2026-12-01T10:00:00", "deliveryPlace", "图书馆一楼"));
+        mvc.perform(post("/api/orders/" + orderId + "/handover").header("Authorization", "Bearer " + seller.token()).contentType(MediaType.APPLICATION_JSON).content(handover)).andExpect(status().isOk());
+        mvc.perform(post("/api/orders/" + orderId + "/complete").header("Authorization", "Bearer " + buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("COMPLETED"));
+        assertEquals(OrderStatus.COMPLETED, orders.findById(orderId).orElseThrow().getStatus());
+        assertEquals(ItemStatus.SOLD, items.findById(item.getId()).orElseThrow().getStatus());
+    }
+
+    /** 未登记交付凭证时买家不能确认收货（FR-06-04） */
+    @Test
+    void completeRequiresHandoverRecord() throws Exception
+    {
+        Session seller = register("20269015");
+        Session buyer = register("20269016");
+        String orderId = createOrder(buyer, listedItem(seller.userId()).getId());
+        mvc.perform(post("/api/orders/" + orderId + "/seller-confirm").header("Authorization", "Bearer " + seller.token())).andExpect(status().isOk());
+        mvc.perform(post("/api/orders/" + orderId + "/complete").header("Authorization", "Bearer " + buyer.token())).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(1));
+    }
+
+    /** 只有买家能确认收货，卖家调用返回 403（权限校验） */
+    @Test
+    void onlyBuyerCanCompleteOrder() throws Exception
+    {
+        Session seller = register("20269017");
+        Session buyer = register("20269018");
+        String orderId = createOrder(buyer, listedItem(seller.userId()).getId());
+        mvc.perform(post("/api/orders/" + orderId + "/seller-confirm").header("Authorization", "Bearer " + seller.token())).andExpect(status().isOk());
+        String handover = mapper.writeValueAsString(Map.of("actualDeliveryTime", "2026-12-01T10:00:00", "deliveryPlace", "图书馆一楼"));
+        mvc.perform(post("/api/orders/" + orderId + "/handover").header("Authorization", "Bearer " + seller.token()).contentType(MediaType.APPLICATION_JSON).content(handover)).andExpect(status().isOk());
+        mvc.perform(post("/api/orders/" + orderId + "/complete").header("Authorization", "Bearer " + seller.token())).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(2));
+    }
 }
