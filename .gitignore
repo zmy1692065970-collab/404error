@@ -12,3 +12,8 @@ frontend/dist/
 .idea/
 .vscode/
 *.iml
+
+# temp/simulated repo dirs
+.sim-group*/
+.repo-check/
+.group-repo/
