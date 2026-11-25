@@ -76,45 +76,91 @@ try
         throw '本地没有任何 origin/* 引用，无法继续。请先成功执行一次 git fetch 或 git clone。'
     }
 
-    # ---- 2) 找一个包含 OrderService.java 的基准分支 ----
+    # ---- 2) 确定「目录参考分支」和「代码基准分支」----
+    #
+    # 两者的区别很重要：
+    #   目录参考分支(refBranch)：用来参考「测试文件应该放在哪个目录」，例如队友的 practice/蔡美琳测试
+    #   代码基准分支(base)     ：你的新分支实际从哪个分支拉出来，应当是真正的代码分支（codex/...），
+    #                            而不是队友的个人分支（那会把她未完成的改动也带进你的分支）
     Write-Host ''
-    Write-Host '--- 寻找包含 OrderService.java 的基准分支 ---'
-    $candidates = @(
-        'origin/practice/蔡美琳测试',
-        'origin/codex/campus-trade-v1',
-        'origin/main'
-    )
+    Write-Host '--- 确定目录参考分支与代码基准分支 ---'
 
-    $base = $null
+    $refBranch = 'origin/practice/蔡美琳测试'
     $servicePath = $null
-    foreach ($c in $candidates)
+
+    # 先从队友分支取「源码路径」作为目录参考
+    git rev-parse --verify --quiet $refBranch | Out-Null
+    if ($LASTEXITCODE -eq 0)
+    {
+        $hit = git ls-tree -r --name-only $refBranch | Select-String -Pattern 'OrderService\.java$' | Select-Object -First 1
+        if ($hit) { $servicePath = $hit.Line.Trim(); Write-Host ("  目录参考分支 {0} -> {1}" -f $refBranch, $servicePath) }
+        else { Write-Host ("  目录参考分支 {0} 里没有 OrderService.java" -f $refBranch) }
+    }
+    else
+    {
+        Write-Host ("  目录参考分支 {0} 不存在" -f $refBranch)
+    }
+
+    # 代码基准分支：优先 codex 分支（AI 生成的原始代码），其次 main
+    Write-Host ''
+    Write-Host '--- 选择代码基准分支 ---'
+    $codeCandidates = @('origin/codex/campus-trade-v1', 'origin/main')
+    $base = $null
+    foreach ($c in $codeCandidates)
     {
         git rev-parse --verify --quiet $c | Out-Null
-        if ($LASTEXITCODE -ne 0) { Write-Host ("  {0,-40} 不存在，跳过" -f $c); continue }
+        if ($LASTEXITCODE -ne 0) { Write-Host ("  {0,-36} 不存在，跳过" -f $c); continue }
 
-        $hit = git ls-tree -r --name-only $c | Select-String -Pattern 'OrderService\.java$' | Select-Object -First 1
-        if ($hit)
+        # 若已知参考路径，则要求该分支里有同一个文件，确保代码一致
+        if ($servicePath)
         {
-            $base = $c
-            $servicePath = $hit.Line.Trim()
-            Write-Host ("  {0,-40} 命中：{1}" -f $c, $servicePath)
-            break
+            $exists = git cat-file -e ("{0}:{1}" -f $c, $servicePath) 2>$null
+            if ($LASTEXITCODE -eq 0)
+            {
+                $base = $c
+                Write-Host ("  {0,-36} 包含 {1}  -> 选为基准" -f $c, $servicePath)
+                break
+            }
+            else
+            {
+                Write-Host ("  {0,-36} 不含 {1}，跳过" -f $c, $servicePath)
+            }
         }
         else
         {
-            Write-Host ("  {0,-40} 里面没有 OrderService.java" -f $c)
+            $hit2 = git ls-tree -r --name-only $c | Select-String -Pattern 'OrderService\.java$' | Select-Object -First 1
+            if ($hit2)
+            {
+                $servicePath = $hit2.Line.Trim()
+                $base = $c
+                Write-Host ("  {0,-36} 命中：{1}" -f $c, $servicePath)
+                break
+            }
+            else { Write-Host ("  {0,-36} 里没有 OrderService.java" -f $c) }
         }
     }
 
-    if (-not $base)
+    # 极端兜底：代码分支都没有该文件时，才退而用队友分支当基准
+    if (-not $base -and $servicePath)
+    {
+        Write-Warning '代码分支里都没有该源码文件，退而使用队友分支作为基准（会带入她的提交）。'
+        $base = $refBranch
+    }
+
+    if (-not $base -or -not $servicePath)
     {
         throw @'
-所有候选分支里都没有 OrderService.java，无法确定代码位置。
-请先把下面这条命令的输出发给助手，再决定下一步：
+无法确定代码位置：候选分支里都没有 OrderService.java。
+请把下面这条命令的输出发给助手：
 
+    cd "<你的 group-repo 路径>"
     git ls-tree -r --name-only origin/main | Select-Object -First 60
 '@
     }
+
+    Write-Host ''
+    Write-Host "代码基准分支 : $base"
+    Write-Host "源码路径参考 : $servicePath"
 
     # ---- 3) 由源码路径推导测试目录 ----
     # 例：后端/src/main/java/com/campus/trade/service/OrderService.java
@@ -151,6 +197,20 @@ try
                 throw "测试声明 package $declPkg，但将放入 $packageDir，不一致，已中止。"
             }
             Write-Host "包名核对   : package $declPkg  OK"
+        }
+    }
+
+    # 参考队友分支：列出她放在同一测试目录下的文件，确认目录一致
+    if ($refBranch)
+    {
+        git rev-parse --verify --quiet $refBranch | Out-Null
+        if ($LASTEXITCODE -eq 0)
+        {
+            $refTests = git ls-tree -r --name-only $refBranch | Select-String -Pattern "^$([regex]::Escape($testRoot))/$([regex]::Escape($packageDir))/"
+            Write-Host ''
+            Write-Host "队友分支在 $testRoot/$packageDir 下的文件："
+            if ($refTests) { $refTests | ForEach-Object { Write-Host ("  - " + $_.Line.Trim()) } }
+            else { Write-Host '  （她这个目录下暂时没有文件）' }
         }
     }
 
