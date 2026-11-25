@@ -44,11 +44,32 @@ Write-Host '=============================================='
 Push-Location $GroupRepo
 try
 {
-    # ---- 1) 拉取远端 ----
+    # ---- 1) 拉取远端（失败可容忍：继续用本地已有引用）----
     Write-Host ''
     Write-Host '--- 拉取远端分支 ---'
-    git fetch origin --prune
-    if ($LASTEXITCODE -ne 0) { throw 'git fetch 失败，请检查网络或登录状态。' }
+    $fetched = $false
+    for ($i = 1; $i -le 3; $i++)
+    {
+        git fetch origin --prune 2>$null
+        if ($LASTEXITCODE -eq 0) { $fetched = $true; break }
+        Write-Host ("  第 {0} 次 fetch 失败，2 秒后重试..." -f $i)
+        Start-Sleep -Seconds 2
+    }
+    if ($fetched)
+    {
+        Write-Host '远端引用已更新'
+    }
+    else
+    {
+        Write-Warning '三次 fetch 均失败（通常是网络问题）。将直接使用本地已有的远端引用继续，结果可能不是最新，但不影响本次操作。'
+    }
+
+    # 兜底：确认至少有可用的远端引用
+    $remoteRefs = git for-each-ref --format='%(refname)' refs/remotes/origin
+    if (-not $remoteRefs)
+    {
+        throw '本地没有任何 origin/* 引用，无法继续。请先成功执行一次 git fetch 或 git clone。'
+    }
 
     # ---- 2) 找一个包含 OrderService.java 的基准分支 ----
     Write-Host ''
@@ -212,11 +233,29 @@ try
     Write-Host '--- 本次提交内容 ---'
     git show --stat --oneline HEAD
 
-    # ---- 9) 推送新分支 ----
+    # ---- 9) 推送新分支（带重试）----
     Write-Host ''
     Write-Host "--- 推送 $NewBranch ---"
-    git push -u origin $NewBranch
-    if ($LASTEXITCODE -ne 0) { throw '推送失败，请检查网络与登录状态。' }
+    $pushed = $false
+    for ($i = 1; $i -le 3; $i++)
+    {
+        git push -u origin $NewBranch
+        if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
+        Write-Host ("  第 {0} 次推送失败，3 秒后重试..." -f $i)
+        Start-Sleep -Seconds 3
+    }
+    if (-not $pushed)
+    {
+        throw @'
+推送三次均失败，通常是网络被重置。本地提交已经做好了，等网络恢复后手动执行：
+
+    cd "<你的 group-repo 路径>"
+    git push -u origin <新分支名>
+
+如果一直连不上，可以改用 GitHub 网页上传（Add file -> Upload files）。
+'@
+    }
+    Write-Host '推送成功'
 
     # ---- 10) 删除旧分支 ----
     Write-Host ''
