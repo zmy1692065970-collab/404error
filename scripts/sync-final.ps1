@@ -60,9 +60,19 @@ try
         else { git switch -c $Branch origin/codex/campus-trade-v1 }
     }
     if ($LASTEXITCODE -ne 0) { throw '切换分支失败，请先手动处理工作区改动。' }
-    $now = (git rev-parse --abbrev-ref HEAD).Trim()
-    if ($now -ne $Branch) { throw "当前不在 $Branch 上（实际 $now），已中止。" }
-    Write-Host "  当前分支：$now"
+
+    # 校验是否真的在目标分支上。
+    # 注意：这里用「提交哈希比对」而不是比较分支名字符串。
+    # 因为分支名含中文时，git 的输出会被 core.quotepath 转义成 \351\231\210 这种形式，
+    # PowerShell 读进来和原串对不上，会误判成"不在该分支"。
+    $headSha = (git rev-parse HEAD).Trim()
+    $branchSha = (git rev-parse $Branch).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "读取分支 $Branch 的提交失败，已中止。" }
+    if ($headSha -ne $branchSha)
+    {
+        throw "HEAD 与 $Branch 指向不同提交（$headSha vs $branchSha），已中止以避免提交到别的分支。"
+    }
+    Write-Host "  当前分支已确认（HEAD=$($headSha.Substring(0,7))）"
 
     # ---- 3) 删除过时文件 ----
     Write-Host ''

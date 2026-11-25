@@ -22,3 +22,4 @@ frontend/dist/
 # Word 打开文档时产生的临时锁文件
 ~\$*
 .simrepo/
+.simrepo2/
