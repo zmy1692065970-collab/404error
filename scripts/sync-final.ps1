@@ -166,7 +166,7 @@ docs: 同步最终版评价单与探针测试
     Write-Host ''
     Write-Host '=============================================='
     Write-Host '分支上的测试与文档：'
-    $prefixes = "OrderLifecycleTests|OrderProbeTests|OrderDefectReproTests|陈贝贝|甲-"
+    $prefixes = "OrderLifecycleTests|OrderProbeTests|OrderDefectReproTests|\.docx$|\.md$|^docs/"
     git -c core.quotepath=false ls-tree -r --name-only HEAD | Select-String $prefixes | ForEach-Object { Write-Host ('  ' + $_.Line) }
     Write-Host ''
     Write-Host '最近一次提交：'
