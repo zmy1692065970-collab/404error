@@ -1,0 +1,14 @@
+# 构建产物
+backend/target/
+frontend/node_modules/
+frontend/dist/
+
+# 本地环境
+.env
+.env.local
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.iml
