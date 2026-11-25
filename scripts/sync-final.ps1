@@ -101,7 +101,8 @@ try
     $files = @(
         @{ S = 'backend\src\test\java\com\campus\trade\OrderLifecycleTests.java'; D = 'backend/src/test/java/com/campus/trade/OrderLifecycleTests.java' },
         @{ S = 'backend\src\test\java\com\campus\trade\OrderProbeTests.java';     D = 'backend/src/test/java/com/campus/trade/OrderProbeTests.java' },
-        @{ S = 'docs\陈贝贝-高质量编码评价能力课堂实践.docx';                      D = 'docs/陈贝贝-高质量编码评价能力课堂实践.docx' }
+        @{ S = 'docs\陈贝贝-高质量编码评价能力课堂实践.docx';                      D = 'docs/陈贝贝-高质量编码评价能力课堂实践.docx' },
+        @{ S = 'docs\陈贝贝-高质量编码评价能力课堂实践.md';                        D = 'docs/陈贝贝-高质量编码评价能力课堂实践.md' }
     )
     foreach ($f in $files)
     {
