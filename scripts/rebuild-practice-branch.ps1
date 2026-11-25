@@ -218,6 +218,14 @@ try
     Write-Host ''
     Write-Host '--- 检查构建与配置文件 ---'
     $fullTree = git ls-tree -r --name-only $base
+
+    # 先看这个模块的 resources 目录下到底有什么配置（避免和 yml 冲突）
+    $resPrefix = "$moduleRoot/src/main/resources/"
+    $resFiles = $fullTree | Where-Object { $_.StartsWith($resPrefix) }
+    Write-Host "  $resPrefix 下现有文件："
+    if ($resFiles) { $resFiles | ForEach-Object { Write-Host ("    " + $_) } }
+    else { Write-Host '    （空）' }
+
     $needed = @(
         "$moduleRoot/pom.xml",
         "$moduleRoot/src/main/resources/application.properties",
@@ -227,8 +235,25 @@ try
     $missing = @()
     foreach ($n in $needed)
     {
-        if ($fullTree -contains $n) { Write-Host ("  {0,-60} 已存在" -f $n) }
-        else { Write-Host ("  {0,-60} 缺失，稍后补入" -f $n); $missing += $n }
+        if ($fullTree -contains $n) { Write-Host ("  {0,-58} 已存在" -f $n) }
+        else { Write-Host ("  {0,-58} 缺失" -f $n); $missing += $n }
+    }
+
+    # 关键保护：如果基准分支用的是 yml/yaml，就不要补 properties，
+    # 否则 properties 优先级更高，会覆盖组里已有的配置（例如 jwt-secret）。
+    $hasYaml = $resFiles | Where-Object { $_ -match 'application.*\.ya?ml$' }
+    if ($hasYaml -and $missing.Count -gt 0)
+    {
+        Write-Host ''
+        Write-Host '  检测到基准分支使用 YAML 配置，为避免覆盖，将不补入 .properties 文件。'
+        $missing = $missing | Where-Object { $_ -notmatch '/resources/application' }
+    }
+
+    if ($missing.Count -gt 0)
+    {
+        Write-Host ''
+        Write-Host '  将补入：'
+        $missing | ForEach-Object { Write-Host ("    " + $_) }
     }
 
     # 核对源项目里是否有这些文件可用于补入
