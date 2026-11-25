@@ -25,7 +25,12 @@ param(
     [switch]$DryRun
 )
 
-$ErrorActionPreference = 'Stop'
+# 注意：这里必须是 Continue，不能用 Stop。
+# 原因：Windows PowerShell 5.1 中，原生命令（git）只要往 stderr 写内容，
+# 在 Stop 模式下就会抛出 NativeCommandError 直接中断脚本，
+# 而 git 的网络报错、"remote:" 提示等都走 stderr，会导致容错逻辑根本没机会执行。
+# 因此所有关键命令后面都显式检查 $LASTEXITCODE 并用 throw 报告失败。
+$ErrorActionPreference = 'Continue'
 
 $src = Split-Path -Parent $PSScriptRoot
 if (-not (Test-Path (Join-Path $src 'backend'))) { throw "找不到本项目根目录：$src" }
@@ -183,12 +188,14 @@ try
     Write-Host ''
     Write-Host '--- 拷入测试 ---'
     $testDst = Join-Path $GroupRepo (Join-Path $testRoot $packageDir)
-    New-Item -ItemType Directory -Force -Path $testDst | Out-Null
+    New-Item -ItemType Directory -Force -Path $testDst -ErrorAction Stop | Out-Null
     foreach ($t in @('OrderLifecycleTests.java', 'OrderDefectReproTests.java'))
     {
         $from = Join-Path $src "backend\src\test\java\com\campus\trade\$t"
-        if (-not (Test-Path $from)) { Write-Warning "源文件缺失：$from"; continue }
-        Copy-Item $from (Join-Path $testDst $t) -Force
+        if (-not (Test-Path $from)) { throw "源文件缺失：$from" }
+        $to = Join-Path $testDst $t
+        Copy-Item $from $to -Force -ErrorAction Stop
+        if (-not (Test-Path $to)) { throw "复制失败：$to" }
         Write-Host ("  {0} -> {1}" -f $t, (Join-Path $testRoot $packageDir))
     }
 
@@ -196,12 +203,14 @@ try
     Write-Host ''
     Write-Host '--- 拷入文档 ---'
     $docDst = Join-Path $GroupRepo $docDir
-    New-Item -ItemType Directory -Force -Path $docDst | Out-Null
+    New-Item -ItemType Directory -Force -Path $docDst -ErrorAction Stop | Out-Null
     foreach ($d in @('甲-编码质量评价报告.md', '甲-关键代码片段导出.md'))
     {
         $from = Join-Path $src "docs\$d"
-        if (-not (Test-Path $from)) { Write-Warning "源文件缺失：$from"; continue }
-        Copy-Item $from (Join-Path $docDst $d) -Force
+        if (-not (Test-Path $from)) { throw "源文件缺失：$from" }
+        $to = Join-Path $docDst $d
+        Copy-Item $from $to -Force -ErrorAction Stop
+        if (-not (Test-Path $to)) { throw "复制失败：$to" }
         Write-Host ("  {0} -> {1}" -f $d, $docDir)
     }
 
