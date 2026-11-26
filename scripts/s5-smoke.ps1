@@ -65,12 +65,17 @@ function Invoke-Api
         [string]$Path,
         [object]$Body,
         [string]$Token,
+        [string]$IdempotencyKey,
         [switch]$Raw
     )
     $headers = @{}
     if ($Token)
     {
         $headers['Authorization'] = "Bearer $Token"
+    }
+    if ($IdempotencyKey)
+    {
+        $headers['Idempotency-Key'] = $IdempotencyKey
     }
     $request = @{
         Method          = $Method
@@ -154,6 +159,46 @@ function Wait-Health
     return $false
 }
 
+# 生成一张真实可解码的 PNG（后端会校验图片内容，手写 base64 假图会被拒绝）
+function New-SmokePng
+{
+    Add-Type -AssemblyName System.Drawing
+    $bitmap = New-Object System.Drawing.Bitmap 40, 40
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.Clear([System.Drawing.Color]::FromArgb(255, 68, 114, 196))
+    $graphics.Dispose()
+    $stream = New-Object System.IO.MemoryStream
+    $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bitmap.Dispose()
+    return $stream.ToArray()
+}
+
+# 上传 multipart 文件：PS5.1 的 Invoke-WebRequest 没有 -Form，改用 .NET HttpClient
+function Invoke-Upload
+{
+    param(
+        [string]$Path,
+        [byte[]]$Bytes,
+        [string]$FileName,
+        [string]$Token
+    )
+    Add-Type -AssemblyName System.Net.Http
+    $client = New-Object System.Net.Http.HttpClient
+    $client.DefaultRequestHeaders.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue('Bearer', $Token)
+    $form = New-Object System.Net.Http.MultipartFormDataContent
+    $file = New-Object System.Net.Http.ByteArrayContent(@(, $Bytes))
+    $file.Headers.ContentType = New-Object System.Net.Http.Headers.MediaTypeHeaderValue('image/png')
+    $form.Add($file, 'file', $FileName)
+    $response = $client.PostAsync("$BaseUrl$Path", $form).Result
+    $text = $response.Content.ReadAsStringAsync().Result
+    $client.Dispose()
+    if (-not $response.IsSuccessStatusCode)
+    {
+        throw "upload failed $([int]$response.StatusCode): $text"
+    }
+    return ($text | ConvertFrom-Json).data
+}
+
 Write-Log "Smoke test against $BaseUrl"
 
 # ---------- 0. 健康探针（免登录） ----------
@@ -178,43 +223,38 @@ catch
 
 # ---------- 1. 账号 ----------
 $suffix = (Get-Date -Format 'HHmmss')
-$sellerId = "S5$suffix" + '1'
-$buyerId = "S5$suffix" + '2'
-$password = 'password123'
+# S1 学生认证在 demo（simulated identity）模式下只承认一个固定 fixture：
+#   SimulatedIdentityAdapter.FIXTURE = 20260001 / 陈同学 / 计算机学院，模拟票据 S1-DEMO-20260001。
+# 因此任意新注册学号都无法通过认证（会得到 AUTH_FAIL「票据或在校身份材料不匹配」），
+# 而发布商品 / 下单要求 VERIFIED（TRADE_CREATE），这里直接使用 DemoDataConfig 播种的已认证账号。
+$sellerId = '20230001'
+$buyerId = '20230002'
+$password = 'demo123'
 
-function Register-And-Login
+function Login-Demo
 {
-    param([string]$StudentId, [string]$Nickname)
-    $registerBody = @{
-        studentId = $StudentId
-        nickname  = $Nickname
-        realName  = '冒烟测试'
-        college   = '计算机学院'
-        password  = $password
-    }
-    Invoke-Api -Method Post -Path '/api/auth/register' -Body $registerBody | Out-Null
-    $login = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = $StudentId; password = $password }
-    return $login
+    param([string]$StudentId)
+    return (Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = $StudentId; password = $password })
 }
 
 try
 {
-    $seller = Register-And-Login -StudentId $sellerId -Nickname 'S5卖家'
-    Add-Step 'auth.register.seller' (-not [string]::IsNullOrWhiteSpace($seller.token)) "userId=$($seller.user.id)"
+    $seller = Login-Demo -StudentId $sellerId
+    Add-Step 'auth.login.seller' (-not [string]::IsNullOrWhiteSpace($seller.token)) "userId=$($seller.user.id)"
 }
 catch
 {
-    Add-Step 'auth.register.seller' $false $_.Exception.Message
+    Add-Step 'auth.login.seller' $false $_.Exception.Message
     throw
 }
 try
 {
-    $buyer = Register-And-Login -StudentId $buyerId -Nickname 'S5买家'
-    Add-Step 'auth.register.buyer' (-not [string]::IsNullOrWhiteSpace($buyer.token)) "userId=$($buyer.user.id)"
+    $buyer = Login-Demo -StudentId $buyerId
+    Add-Step 'auth.login.buyer' (-not [string]::IsNullOrWhiteSpace($buyer.token)) "userId=$($buyer.user.id)"
 }
 catch
 {
-    Add-Step 'auth.register.buyer' $false $_.Exception.Message
+    Add-Step 'auth.login.buyer' $false $_.Exception.Message
     throw
 }
 
@@ -255,6 +295,10 @@ catch
 $itemId = $item.id
 try
 {
+    # 提交审核要求 1～9 张图片，先上传一张真实 PNG
+    $png = New-SmokePng
+    $image = Invoke-Upload -Path "/api/items/$itemId/images" -Bytes $png -FileName "smoke-$suffix.png" -Token $seller.token
+    Add-Step 'item.image.upload' (-not [string]::IsNullOrWhiteSpace($image.id)) "imageId=$($image.id)"
     $submitted = Invoke-Api -Method Post -Path "/api/items/$itemId/submit" -Token $seller.token
     Add-Step 'item.submit' ($submitted.status -eq 'PENDING_REVIEW') "status=$($submitted.status)"
 }
@@ -268,7 +312,9 @@ if ($adminToken)
     try
     {
         $auditor = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = '90000002'; password = 'audit123' }
-        Invoke-Api -Method Post -Path "/api/admin/items/$itemId/audit" -Token $auditor.token -Body @{ approved = $true; rejectReason = '' } | Out-Null
+        # 审核流要求先领取再审核（S5 合并后 ItemService.audit 校验 claimedBy）
+        Invoke-Api -Method Put -Path "/api/review-queue/$itemId/claim" -Token $auditor.token | Out-Null
+        Invoke-Api -Method Put -Path "/api/review-queue/$itemId/approve" -Token $auditor.token | Out-Null
         $listed = Invoke-Api -Method Get -Path "/api/items/$itemId"
         Add-Step 'item.audit.approve' ($listed.status -eq 'LISTED') "status=$($listed.status)"
     }
@@ -285,7 +331,9 @@ else
 # ---------- 3. 下单 ----------
 try
 {
-    $order = Invoke-Api -Method Post -Path '/api/orders' -Token $buyer.token -Body @{
+    # 下单接口要求幂等键（S5 合并后新增），必须显式提供
+    $idempotencyKey = [guid]::NewGuid().ToString()
+    $order = Invoke-Api -Method Post -Path '/api/orders' -Token $buyer.token -IdempotencyKey $idempotencyKey -Body @{
         itemId             = $itemId
         agreedDeliveryTime = (Get-Date).AddDays(1).ToString('yyyy-MM-ddTHH:mm:ss')
         agreedDeliveryPlace = '图书馆一楼'
@@ -384,7 +432,8 @@ catch
 # ---------- 5. 卖家确认 → 登记交付 → 买家确认收货 ----------
 try
 {
-    $accepted = Invoke-Api -Method Post -Path "/api/orders/$orderId/seller-confirm" -Token $seller.token
+    # POST 必须带 JSON 体：PS5.1 无 Body 时会发 application/x-www-form-urlencoded，被 Spring 判 415/401
+    $accepted = Invoke-Api -Method Post -Path "/api/orders/$orderId/seller-confirm" -Token $seller.token -Body @{}
     Add-Step 'order.seller_confirm' ($accepted.status -eq 'PENDING_HANDOVER') "status=$($accepted.status)"
 }
 catch
@@ -404,9 +453,14 @@ catch
 
 try
 {
+    # 登记交付要求 1～3 张交付凭证，先上传一张
+    $pngHandover = New-SmokePng
+    $handoverImage = Invoke-Upload -Path "/api/orders/$orderId/evidence" -Bytes $pngHandover -FileName "handover-$suffix.png" -Token $seller.token
     Invoke-Api -Method Post -Path "/api/orders/$orderId/handover" -Token $seller.token -Body @{
         actualDeliveryTime = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
         deliveryPlace      = '图书馆一楼'
+        deliveryMethod     = 'IN_PERSON'
+        evidenceIds        = @($handoverImage.id)
     } | Out-Null
     $handoverNotices = @(Wait-Notification -Token $buyer.token -TemplateCode 'ORDER_HANDOVER_RECORDED' -RefId $orderId)
     Add-Step 'order.handover' ($handoverNotices.Count -eq 1) "count=$($handoverNotices.Count)"
@@ -418,7 +472,7 @@ catch
 
 try
 {
-    $completed = Invoke-Api -Method Post -Path "/api/orders/$orderId/complete" -Token $buyer.token
+    $completed = Invoke-Api -Method Post -Path "/api/orders/$orderId/complete" -Token $buyer.token -IdempotencyKey ([guid]::NewGuid().ToString()) -Body @{}
     Add-Step 'order.complete' ($completed.status -eq 'COMPLETED') "status=$($completed.status)"
 }
 catch

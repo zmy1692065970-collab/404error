@@ -10,6 +10,7 @@ import ConsultationInbox from './components/ConsultationInbox.vue'
 import OrderActions from './components/OrderActions.vue'
 import OrderAppointment from './components/OrderAppointment.vue'
 import NoticeInbox from './components/NoticeInbox.vue'
+import NotificationCenter from './views/NotificationCenter.vue'
 import ReportDialog from './components/ReportDialog.vue'
 import MyGovernance from './components/MyGovernance.vue'
 import GovernanceWorkbench from './components/GovernanceWorkbench.vue'
@@ -873,8 +874,10 @@ onMounted(async () => {
         <div class="order-tabs">
           <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">交易与审核通知</button>
           <button :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
+          <button :class="{ active: messageTab === 'center' }" @click="messageTab = 'center'">通知中心</button>
         </div>
         <NoticeInbox v-if="messageTab === 'notices'" :key="user.id" />
+        <NotificationCenter v-else-if="messageTab === 'center'" :key="user.id" />
         <ConsultationInbox v-else :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
       </template>
       <template v-else-if="page === 'orders'">
