@@ -3,6 +3,11 @@ backend/target/
 frontend/node_modules/
 frontend/dist/
 frontend/.tmp/
+.pnpm-store/
+
+# 本地数据库文件（S5 的干净部署/备份恢复演练会产生）
+backend/data/
+
 *.log
 
 # Local deployment credentials

@@ -48,6 +48,15 @@
             <artifactId>imageio-webp</artifactId>
             <version>3.12.0</version>
         </dependency>
+        <!--
+            S5 通知模块（仅新增依赖，不改动任何既有依赖）：
+            spring-boot-starter-aop 提供 AspectJ 织入能力，用于在不修改 S1~S4 业务类源码的前提下，
+            在商品/订单状态改变的事务提交后旁路采集“通知事件”（见 com.campus.trade.notify.NotificationEventTap）。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>

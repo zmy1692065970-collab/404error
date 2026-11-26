@@ -1,0 +1,124 @@
+﻿{
+    "timestamp":  "2026-11-26T16:58:32",
+    "baseUrl":  "http://localhost:8080",
+    "total":  23,
+    "passed":  23,
+    "failed":  0,
+    "steps":  [
+                  {
+                      "name":  "health.ready",
+                      "ok":  true,
+                      "detail":  "status=UP database=UP"
+                  },
+                  {
+                      "name":  "health.info",
+                      "ok":  true,
+                      "detail":  "channel=IN_APP backoff=1,5,30"
+                  },
+                  {
+                      "name":  "auth.register.seller",
+                      "ok":  true,
+                      "detail":  "userId=ea18b76d-020a-4916-a3c7-63a306f26583"
+                  },
+                  {
+                      "name":  "auth.register.buyer",
+                      "ok":  true,
+                      "detail":  "userId=5c2d6a13-9958-4cc6-a6ec-09b3fef5aeab"
+                  },
+                  {
+                      "name":  "auth.login.admin",
+                      "ok":  true,
+                      "detail":  "admin=90000001"
+                  },
+                  {
+                      "name":  "item.create",
+                      "ok":  true,
+                      "detail":  "status=DRAFT"
+                  },
+                  {
+                      "name":  "item.create.title-roundtrip",
+                      "ok":  true,
+                      "detail":  "title=S5烟测教材165829"
+                  },
+                  {
+                      "name":  "item.submit",
+                      "ok":  true,
+                      "detail":  "status=PENDING_REVIEW"
+                  },
+                  {
+                      "name":  "item.audit.approve",
+                      "ok":  true,
+                      "detail":  "status=LISTED"
+                  },
+                  {
+                      "name":  "order.create",
+                      "ok":  true,
+                      "detail":  "orderId=a4f8c783-6ad4-4ec4-8e82-e262495093d6 status=PENDING_SELLER_CONFIRM"
+                  },
+                  {
+                      "name":  "notify.seller.order_created",
+                      "ok":  true,
+                      "detail":  "count=1"
+                  },
+                  {
+                      "name":  "notify.unread_count",
+                      "ok":  true,
+                      "detail":  "unread=3"
+                  },
+                  {
+                      "name":  "notify.mark_all_read",
+                      "ok":  true,
+                      "detail":  "updated=3 unread=0"
+                  },
+                  {
+                      "name":  "order.seller_confirm",
+                      "ok":  true,
+                      "detail":  "status=PENDING_HANDOVER"
+                  },
+                  {
+                      "name":  "notify.buyer.order_accepted",
+                      "ok":  true,
+                      "detail":  "count=1"
+                  },
+                  {
+                      "name":  "order.handover",
+                      "ok":  true,
+                      "detail":  "count=1"
+                  },
+                  {
+                      "name":  "order.complete",
+                      "ok":  true,
+                      "detail":  "status=COMPLETED"
+                  },
+                  {
+                      "name":  "notify.both.order_completed",
+                      "ok":  true,
+                      "detail":  "seller=1 buyer=1"
+                  },
+                  {
+                      "name":  "admin.stats",
+                      "ok":  true,
+                      "detail":  "pending=0 retrying=0 dead=0 delivered=8"
+                  },
+                  {
+                      "name":  "admin.task_logs",
+                      "ok":  true,
+                      "detail":  "rows=7 relay=True scan=True"
+                  },
+                  {
+                      "name":  "admin.fault_inject",
+                      "ok":  true,
+                      "detail":  "status=RETRYING attempts=1"
+                  },
+                  {
+                      "name":  "admin.manual_retry",
+                      "ok":  true,
+                      "detail":  "status=DELIVERED"
+                  },
+                  {
+                      "name":  "notify.self_test_readable",
+                      "ok":  true,
+                      "detail":  "count=1"
+                  }
+              ]
+}

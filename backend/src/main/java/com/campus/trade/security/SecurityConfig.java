@@ -10,6 +10,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
+/**
+ * 安全配置：无状态 JWT 鉴权。
+ *
+ * <p>S5 只在此处放行部署自检探针 <code>/api/health/**</code>（存活/就绪/部署信息），
+ * 其余规则保持原有权限矩阵不变：公开集市查询与认证入口放行，写操作要求对应功能权限。</p>
+ */
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
@@ -64,6 +70,8 @@ public class SecurityConfig {
                                                 HttpMethod.GET,
                                                 "/api/items/**",
                                                 "/api/categories",
+                                                // S5：部署自检探针免登录（容器/脚本判断存活与依赖可用）
+                                                "/api/health/**",
                                                 "/",
                                                 "/index.html",
                                                 "/assets/**",

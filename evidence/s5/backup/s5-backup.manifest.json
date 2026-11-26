@@ -1,0 +1,15 @@
+﻿{
+    "timestamp":  "2026-11-26T16:40:29",
+    "mode":  "h2",
+    "jdbcUrl":  "jdbc:h2:file:E:/1大学资料/软件工程/404error-codex-campus-trade（加注释源代码）/backend/data/s5/campus_trade;AUTO_SERVER=TRUE",
+    "outFile":  "E:\\1大学资料\\软件工程\\404error-codex-campus-trade（加注释源代码）\\evidence\\s5\\backup\\s5-backup.sql",
+    "bytes":  65520,
+    "sha256":  "5DB610B48B89F28CC50B19F97E59C126761419005473C4D8BCC63284FC573448",
+    "rowCounts":  {
+                      "item":  4,
+                      "order_ticket":  3,
+                      "notification":  25,
+                      "event_outbox":  25,
+                      "scheduled_task_log":  87
+                  }
+}

@@ -1,3 +1,8 @@
+// 构建/开发服务配置：开发端口 5173；生产构建不产出 sourcemap。
+//
+// 后台默认 8081（可用 VITE_API_BASE 覆盖）：前端 api/client.js 默认走相对路径 '/api'，
+// 由这里的 dev 代理转发到后端，开发态与部署态都是「同源入口」（架构 §15.2），
+// 也不需要为了开发给后端放宽跨域（后端未开启 CORS，直连 8080 会被浏览器拦掉）。
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 

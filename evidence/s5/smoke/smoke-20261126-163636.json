@@ -1,0 +1,119 @@
+﻿{
+    "timestamp":  "2026-11-26T16:36:39",
+    "baseUrl":  "http://localhost:8080",
+    "total":  22,
+    "passed":  18,
+    "failed":  4,
+    "steps":  [
+                  {
+                      "name":  "health.ready",
+                      "ok":  true,
+                      "detail":  "status=UP database=UP"
+                  },
+                  {
+                      "name":  "health.info",
+                      "ok":  true,
+                      "detail":  "channel=IN_APP backoff=1,5,30"
+                  },
+                  {
+                      "name":  "auth.register.seller",
+                      "ok":  true,
+                      "detail":  "userId=cc26de8b-2dce-4544-bb33-94f22444f2b7"
+                  },
+                  {
+                      "name":  "auth.register.buyer",
+                      "ok":  true,
+                      "detail":  "userId=2410b55e-6c87-4670-8237-57b1992d43d2"
+                  },
+                  {
+                      "name":  "auth.login.admin",
+                      "ok":  true,
+                      "detail":  "admin=90000001"
+                  },
+                  {
+                      "name":  "item.create",
+                      "ok":  true,
+                      "detail":  "status=DRAFT"
+                  },
+                  {
+                      "name":  "item.submit",
+                      "ok":  true,
+                      "detail":  "status=PENDING_REVIEW"
+                  },
+                  {
+                      "name":  "item.audit.approve",
+                      "ok":  true,
+                      "detail":  "status=LISTED"
+                  },
+                  {
+                      "name":  "order.create",
+                      "ok":  true,
+                      "detail":  "orderId=d3e76136-463d-43b1-8042-4ffee5f71e1b status=PENDING_SELLER_CONFIRM"
+                  },
+                  {
+                      "name":  "notify.seller.order_created",
+                      "ok":  true,
+                      "detail":  "count=1 unread=3"
+                  },
+                  {
+                      "name":  "notify.unread_count",
+                      "ok":  true,
+                      "detail":  "unread=3"
+                  },
+                  {
+                      "name":  "notify.mark_all_read",
+                      "ok":  true,
+                      "detail":  "updated=3 unread=0"
+                  },
+                  {
+                      "name":  "order.seller_confirm",
+                      "ok":  true,
+                      "detail":  "status=PENDING_HANDOVER"
+                  },
+                  {
+                      "name":  "notify.buyer.order_accepted",
+                      "ok":  false,
+                      "detail":  "count=0"
+                  },
+                  {
+                      "name":  "order.handover",
+                      "ok":  false,
+                      "detail":  "count=0"
+                  },
+                  {
+                      "name":  "order.complete",
+                      "ok":  true,
+                      "detail":  "status=COMPLETED"
+                  },
+                  {
+                      "name":  "notify.both.order_completed",
+                      "ok":  false,
+                      "detail":  "seller=0 buyer=0"
+                  },
+                  {
+                      "name":  "admin.stats",
+                      "ok":  true,
+                      "detail":  "pending=4 retrying=0 dead=0 delivered=4"
+                  },
+                  {
+                      "name":  "admin.task_logs",
+                      "ok":  true,
+                      "detail":  "rows=16 relay=True scan=True"
+                  },
+                  {
+                      "name":  "admin.fault_inject",
+                      "ok":  false,
+                      "detail":  "status=DELIVERED attempts=0"
+                  },
+                  {
+                      "name":  "admin.manual_retry",
+                      "ok":  true,
+                      "detail":  "status=DELIVERED"
+                  },
+                  {
+                      "name":  "notify.self_test_readable",
+                      "ok":  true,
+                      "detail":  "count=1"
+                  }
+              ]
+}
