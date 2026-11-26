@@ -2,6 +2,7 @@ package com.campus.trade.notify;
 
 import com.campus.trade.domain.Item;
 import com.campus.trade.domain.OrderTicket;
+import com.campus.trade.domain.ReportTicket;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -39,6 +40,12 @@ public final class NotificationTemplates
     public static final String ITEM_DELISTED = "ITEM_DELISTED";
     public static final String ITEM_FROZEN = "ITEM_FROZEN";
     public static final String ITEM_REVIEW_OVERDUE = "ITEM_REVIEW_OVERDUE";
+    /** 举报知情通知：发给被举报人，绝不披露举报人身份（DD-20、D-03） */
+    public static final String REPORT_SUBMITTED = "REPORT_SUBMITTED";
+    /** 举报核实后认定不构成违规：举报人与被举报人各收到一条（SMRP-01-ST-29） */
+    public static final String REPORT_DISMISSED = "REPORT_DISMISSED";
+    /** 举报核实违规成立、已按规则处置：通知被处置人（SMRP-01-ST-30） */
+    public static final String REPORT_SANCTIONED = "REPORT_SANCTIONED";
 
     /** 通知实现状态：已接入 S5 事件采集（实时旁路或定时补偿） */
     public static final String WIRED = "已接入";
@@ -99,11 +106,11 @@ public final class NotificationTemplates
             new TransitionSpec("SMO-01-ST-24", "订单", "纠纷中", "已完成", ORDER_COMPLETED, "买卖双方", PREPARED),
             new TransitionSpec("SMO-01-ST-25", "订单", "纠纷中", "已取消", null, "买卖双方", PREPARED),
             // 9.4.3 举报单 SMRP-01，ST-26~ST-35
-            new TransitionSpec("SMRP-01-ST-26", "举报单", "（初始）", "待受理", null, "被举报人（不披露举报人）", PREPARED),
+            new TransitionSpec("SMRP-01-ST-26", "举报单", "（初始）", "待受理", REPORT_SUBMITTED, "被举报人（不披露举报人）", WIRED),
             new TransitionSpec("SMRP-01-ST-27", "举报单", "待受理", "核实中", null, "举报人", PREPARED),
             new TransitionSpec("SMRP-01-ST-28", "举报单", "待受理", "已驳回", null, "举报人", PREPARED),
-            new TransitionSpec("SMRP-01-ST-29", "举报单", "核实中", "已驳回", null, "双方", PREPARED),
-            new TransitionSpec("SMRP-01-ST-30", "举报单", "核实中", "已处置", ITEM_FROZEN, "被处置人", PREPARED),
+            new TransitionSpec("SMRP-01-ST-29", "举报单", "核实中", "已驳回", REPORT_DISMISSED, "双方（各自一条）", WIRED),
+            new TransitionSpec("SMRP-01-ST-30", "举报单", "核实中", "已处置", REPORT_SANCTIONED, "被处置人", WIRED),
             new TransitionSpec("SMRP-01-ST-31", "举报单", "已处置", "申诉复核中", null, "管理员", PREPARED),
             new TransitionSpec("SMRP-01-ST-32", "举报单", "申诉复核中", "处置生效", null, "双方", PREPARED),
             new TransitionSpec("SMRP-01-ST-33", "举报单", "申诉复核中", "处置生效", null, "双方", PREPARED),
@@ -274,6 +281,60 @@ public final class NotificationTemplates
         return new NotificationDraft(NotificationDraft.key(ITEM_REVIEW_OVERDUE, item.getId(), recipientId, day),
                 ITEM_REVIEW_OVERDUE, "SMI-01-ST-03", "ITEM", item.getId(), recipientId, title, content,
                 "itemId=" + item.getId() + ";day=" + day);
+    }
+
+    // ------------------------------------------------------------------
+    // 举报通知（SMRP-01-ST-26 / ST-29 / ST-30）
+    //
+    // 隐私红线（Q-21、DD-20、D-03）：发给被举报人/被处置人的通知里，
+    // 不得出现举报人 id、昵称、学号、举报时间等任何可推断举报人身份的线索。
+    // 因此这三条模板只使用「被举报对象描述 + 举报类型」，不引用 reporterId 与 createdAt。
+    // ------------------------------------------------------------------
+
+    /** 举报已受理 → 通知被举报人（SMRP-01-ST-26）；不披露举报人 */
+    public static NotificationDraft reportSubmitted(ReportTicket report, String target, String reportedUserId)
+    {
+        String title = "你有一条举报正在核实";
+        String content = "平台收到一条针对" + target + "的违规举报（类型：" + safe(report.getReportType())
+                + "），目前正在核实。核实不成立不会对你造成影响，结论会另行通知。"
+                + "按规范，平台不披露举报人信息。";
+        return new NotificationDraft(NotificationDraft.key(REPORT_SUBMITTED, report.getId(), reportedUserId, null),
+                REPORT_SUBMITTED, "SMRP-01-ST-26", "REPORT", report.getId(), reportedUserId, title, content,
+                "reportId=" + report.getId() + ";type=" + report.getReportType());
+    }
+
+    /** 核实后认定不构成违规 → 通知被举报人（SMRP-01-ST-29 双方之一） */
+    public static NotificationDraft reportDismissedForReported(ReportTicket report, String target, String reportedUserId)
+    {
+        String title = "关于你的举报已核实：未发现违规";
+        String content = "平台对" + target + "的举报（类型：" + safe(report.getReportType())
+                + "）核实完毕，未发现违规，相关功能与状态不会受影响。";
+        return new NotificationDraft(NotificationDraft.key(REPORT_DISMISSED, report.getId(), reportedUserId, null),
+                REPORT_DISMISSED, "SMRP-01-ST-29", "REPORT", report.getId(), reportedUserId, title, content,
+                "reportId=" + report.getId());
+    }
+
+    /** 核实后认定不构成违规 → 通知举报人（SMRP-01-ST-29 双方之一） */
+    public static NotificationDraft reportDismissedForReporter(ReportTicket report, String target, String reporterId)
+    {
+        String title = "你的举报已核实：未构成违规";
+        String content = "你提交的关于" + target + "的举报（类型：" + safe(report.getReportType())
+                + "）已核实，事实与证据不足以认定违规，举报单已驳回。感谢你参与校园治理。";
+        return new NotificationDraft(NotificationDraft.key(REPORT_DISMISSED, report.getId(), reporterId, null),
+                REPORT_DISMISSED, "SMRP-01-ST-29", "REPORT", report.getId(), reporterId, title, content,
+                "reportId=" + report.getId());
+    }
+
+    /** 违规成立并已处置 → 通知被处置人（SMRP-01-ST-30）；不披露举报人 */
+    public static NotificationDraft reportSanctioned(ReportTicket report, String target, String reportedUserId)
+    {
+        String title = "关于举报的处置结果";
+        String content = "平台对" + target + "的举报（类型：" + safe(report.getReportType())
+                + "）核实后认定违规成立，已按治理规则执行处置。处置依据、期限与申诉渠道请查看处置通知，"
+                + "平台不披露举报人信息。";
+        return new NotificationDraft(NotificationDraft.key(REPORT_SANCTIONED, report.getId(), reportedUserId, null),
+                REPORT_SANCTIONED, "SMRP-01-ST-30", "REPORT", report.getId(), reportedUserId, title, content,
+                "reportId=" + report.getId());
     }
 
     // ------------------------------------------------------------------
