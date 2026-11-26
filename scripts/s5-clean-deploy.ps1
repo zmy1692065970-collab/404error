@@ -135,7 +135,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($Jar)
     try {
         $migrations = @($archive.Entries | ForEach-Object {
-            if ($_.FullName -match '^BOOT-INF/classes/db/migration/(common|postgresql)/V(\d+)__') { [int]$Matches[2] }
+            if ($_.FullName -match '^BOOT-INF/classes/db/(?:migration/(?:common|postgresql)|history/team)/V(\d+)__') { [int]$Matches[1] }
         } | Sort-Object -Unique)
     } finally { $archive.Dispose() }
     $versionLine = Select-String -LiteralPath (Join-Path $recovered 'api.log') -Pattern 'Current version of schema "public": (\d+)' | Select-Object -Last 1

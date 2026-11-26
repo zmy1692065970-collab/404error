@@ -202,9 +202,8 @@ try {
     Add-Step 'auth.register.login' ($registered.accountStatus -eq 'UNVERIFIED' -and $student.token -and $registered.id -eq $student.user.id) "status=$($registered.accountStatus)"
     $seller = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = '20230001'; password = 'demo123' }
     $buyer = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = '20230002'; password = 'demo123' }
-    foreach ($actor in @($seller, $buyer)) {
-        Add-Step 'auth.login.verified_student' ($actor.user.role -eq 'STUDENT' -and $actor.user.verificationStatus -eq 'VERIFIED') "userId=$($actor.user.id)"
-    }
+    Add-Step 'auth.login.seller' ($seller.user.role -eq 'STUDENT' -and $seller.user.verificationStatus -eq 'VERIFIED') "userId=$($seller.user.id)"
+    Add-Step 'auth.login.buyer' ($buyer.user.role -eq 'STUDENT' -and $buyer.user.verificationStatus -eq 'VERIFIED') "userId=$($buyer.user.id)"
 } catch {
     Add-Step 'auth.fixtures' $false $_.Exception.Message
     throw
@@ -247,7 +246,7 @@ $itemId = $item.id
 try
 {
     $imageId = Send-SmokeImage -Path "/api/items/$itemId/images" -Token $seller.token
-    Add-Step 'item.upload' ([bool]$imageId) "imageId=$imageId"
+    Add-Step 'item.image.upload' ([bool]$imageId) "imageId=$imageId"
     $submitted = Invoke-Api -Method Post -Path "/api/items/$itemId/submit" -Token $seller.token
     Add-Step 'item.submit' ($submitted.status -eq 'PENDING_REVIEW') "status=$($submitted.status)"
 }

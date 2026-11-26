@@ -875,7 +875,7 @@ onMounted(async () => {
       />
       <template v-else-if="page === 'messages' && user">
         <div class="order-tabs">
-          <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">站内通知</button>
+          <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">通知中心</button>
           <button :class="{ active: messageTab === 'records' }" @click="messageTab = 'records'">交易与审核记录</button>
           <button :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
         </div>
