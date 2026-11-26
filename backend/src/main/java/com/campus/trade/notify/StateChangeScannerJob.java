@@ -120,9 +120,8 @@ public class StateChangeScannerJob
         }
         for (OrderStatus status : SCANNED_ORDER_STATUSES)
         {
-            // 说明：OrderRepository 是 S3 正在维护的共享文件，这里不改它；
-            // 复用既有的“按状态 + 创建时间上界”查询，上界取明天即等价于该状态的全部订单，且走索引。
-            List<OrderTicket> rows = orders.findByStatusAndCreatedAtBefore(status, LocalDateTime.now().plusDays(1));
+            // 用“按状态”查询：状态变化与创建时间无关，按最近创建时间取窗口会漏掉老对象。
+            List<OrderTicket> rows = orders.findByStatusOrderByCreatedAtDesc(status);
             if (rows.size() > scanLimit)
                 rows = rows.subList(0, scanLimit);
             scannedOrders += rows.size();

@@ -13,6 +13,9 @@ public interface OrderRepository extends JpaRepository<OrderTicket, String> {
 
     List<OrderTicket> findByBuyerIdOrSellerIdOrderByCreatedAtDesc(String buyer, String seller);
 
+    /** S5 通知扫描：按状态取订单（状态变化与创建时间无关，不能用“最近创建 N 条”的窗口）。 */
+    List<OrderTicket> findByStatusOrderByCreatedAtDesc(OrderStatus status);
+
     interface TradeCount {
         String getAccountId();
 
