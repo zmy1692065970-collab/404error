@@ -50,7 +50,8 @@ class S5TraceabilityTests
     private static final Set<String> EXPECTED_WIRED = Set.of(
             "SMI-01-ST-02", "SMI-01-ST-03", "SMI-01-ST-04", "SMI-01-ST-05",
             "SMI-01-ST-06", "SMI-01-ST-08", "SMI-01-ST-09",
-            "SMO-01-ST-14", "SMO-01-ST-15", "SMO-01-ST-16", "SMO-01-ST-17", "SMO-01-ST-18", "SMO-01-ST-19");
+            "SMO-01-ST-14", "SMO-01-ST-15", "SMO-01-ST-16", "SMO-01-ST-17", "SMO-01-ST-18", "SMO-01-ST-19",
+            "SMRP-01-ST-26", "SMRP-01-ST-29", "SMRP-01-ST-30");
 
     /** 44 条转换一条不少、编号不重复 */
     @Test

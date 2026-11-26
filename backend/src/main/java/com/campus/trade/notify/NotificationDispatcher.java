@@ -3,9 +3,14 @@ package com.campus.trade.notify;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -34,6 +39,13 @@ public class NotificationDispatcher
     private final NotificationRepository notifications;
     private final NotificationChannelGate gate;
 
+    /**
+     * 站内信写入用独立事务（REQUIRES_NEW）：投递任务（调度线程）与管理端/测试触发的手动投递可能<b>同时</b>
+     * 处理同一条事件，唯一约束会挡住后写的那一方；把它挡在独立事务里，才不会污染外层事务
+     * （否则会抛 UnexpectedRollbackException，看起来像“投递失败”，实际是幂等命中）。
+     */
+    private final TransactionTemplate inAppTx;
+
     /** 最大尝试次数（含首次投递），架构 §13.1：最多 3 次 */
     @Value("${campus.notify.max-attempts:3}")
     private int maxAttempts = 3;
@@ -42,11 +54,14 @@ public class NotificationDispatcher
     @Value("${campus.notify.backoff-minutes:1,5,30}")
     private String backoffMinutesConfig = "1,5,30";
 
-    public NotificationDispatcher(OutboxEventRepository events, NotificationRepository notifications, NotificationChannelGate gate)
+    public NotificationDispatcher(OutboxEventRepository events, NotificationRepository notifications,
+                                  NotificationChannelGate gate, PlatformTransactionManager transactionManager)
     {
         this.events = events;
         this.notifications = notifications;
         this.gate = gate;
+        this.inAppTx = new TransactionTemplate(transactionManager);
+        this.inAppTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
@@ -158,6 +173,15 @@ public class NotificationDispatcher
         return event.getStatus();
     }
 
+    /**
+     * 写一条站内信（消费者幂等）。
+     *
+     * <p>并发场景：后台补发任务与管理端/测试触发的手动投递可能同时处理同一条事件。
+     * 唯一约束 (event_id, recipient_id, template_code) 会挡住后写的一方，因此这里：
+     * ① 先做存在性检查（快路径）；② 在<b>独立事务</b>里 saveAndFlush；③ 唯一约束冲突时按“已投递”处理。
+     * 若不这样处理，冲突会发生在提交阶段，外层事务被标记 rollback-only，
+     * 抛 UnexpectedRollbackException，看起来像“投递失败”，实际是幂等命中（AT-10）。</p>
+     */
     private void writeInApp(OutboxEvent event, LocalDateTime now)
     {
         if (notifications.existsByEventIdAndRecipientIdAndTemplateCode(event.getId(), event.getRecipientId(), event.getEventType()))
@@ -174,7 +198,18 @@ public class NotificationDispatcher
         n.setChannel("IN_APP");
         n.setReadFlag(false);
         n.setCreatedAt(now);
-        notifications.save(n);
+        try
+        {
+            inAppTx.execute(status ->
+            {
+                notifications.saveAndFlush(n);
+                return null;
+            });
+        }
+        catch (DataIntegrityViolationException | UnexpectedRollbackException ex)
+        {
+            log.debug("站内信已被另一个投递者写入，按已投递处理：eventId={} recipient={}", event.getId(), event.getRecipientId());
+        }
     }
 
     private long backoffAt(int attempts)

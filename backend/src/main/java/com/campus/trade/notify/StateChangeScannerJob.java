@@ -4,8 +4,11 @@ import com.campus.trade.domain.Item;
 import com.campus.trade.domain.ItemStatus;
 import com.campus.trade.domain.OrderStatus;
 import com.campus.trade.domain.OrderTicket;
+import com.campus.trade.domain.ReportStatus;
+import com.campus.trade.domain.ReportTicket;
 import com.campus.trade.repo.ItemRepository;
 import com.campus.trade.repo.OrderRepository;
+import com.campus.trade.repo.ReportRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -41,6 +44,7 @@ public class StateChangeScannerJob
 
     private final ItemRepository items;
     private final OrderRepository orders;
+    private final ReportRepository reports;
     private final OutboxWriter writer;
     private final ScheduledTaskGuard guard;
 
@@ -56,10 +60,22 @@ public class StateChangeScannerJob
     private static final List<OrderStatus> SCANNED_ORDER_STATUSES =
             List.of(OrderStatus.PENDING_SELLER_CONFIRM, OrderStatus.PENDING_HANDOVER, OrderStatus.COMPLETED, OrderStatus.CANCELLED);
 
-    public StateChangeScannerJob(ItemRepository items, OrderRepository orders, OutboxWriter writer, ScheduledTaskGuard guard)
+    /**
+     * 需要扫描的举报单状态。
+     *
+     * <p>举报单的通知没有业务方法入口（`ReportController.create` 只落库、`AdminController.resolve` 只改状态），
+     * 因此 SMRP-01-ST-26 / ST-29 / ST-30 三条转换统一由本扫描器补偿采集：
+     * PENDING → 通知被举报人（不披露举报人）；DISMISSED → 双方各一条；EFFECTIVE → 通知被处置人。</p>
+     */
+    private static final List<ReportStatus> SCANNED_REPORT_STATUSES =
+            List.of(ReportStatus.PENDING, ReportStatus.DISMISSED, ReportStatus.EFFECTIVE);
+
+    public StateChangeScannerJob(ItemRepository items, OrderRepository orders, ReportRepository reports,
+                                 OutboxWriter writer, ScheduledTaskGuard guard)
     {
         this.items = items;
         this.orders = orders;
+        this.reports = reports;
         this.writer = writer;
         this.guard = guard;
     }
@@ -91,6 +107,7 @@ public class StateChangeScannerJob
         // 每个状态各取最多 scanLimit 条，且都用状态索引过滤，不做全表扫描。
         int scannedItems = 0;
         int scannedOrders = 0;
+        int scannedReports = 0;
         int created = 0;
         for (ItemStatus status : SCANNED_ITEM_STATUSES)
         {
@@ -112,7 +129,16 @@ public class StateChangeScannerJob
             for (OrderTicket order : rows)
                 created += scanOrder(order);
         }
-        return new ScanReport(scannedItems, scannedOrders, created);
+        for (ReportStatus status : SCANNED_REPORT_STATUSES)
+        {
+            List<ReportTicket> rows = reports.findByStatusOrderByCreatedAtDesc(status);
+            if (rows.size() > scanLimit)
+                rows = rows.subList(0, scanLimit);
+            scannedReports += rows.size();
+            for (ReportTicket report : rows)
+                created += scanReport(report);
+        }
+        return new ScanReport(scannedItems, scannedOrders, scannedReports, created);
     }
 
     /** 商品：只有“商品生命周期”类的转换在这里补采；下单/成交类通知由订单事件统一发出，避免同义重复 */
@@ -180,6 +206,54 @@ public class StateChangeScannerJob
         return created;
     }
 
+    /**
+     * 举报单：SMRP-01-ST-26 / ST-29 / ST-30 三条转换在此采集。
+     *
+     * <p>接收人解析：举报用户时是 {@code reportedUserId}；举报商品时是商品的卖家。
+     * <b>隐私红线</b>：通知里不出现举报人 id、昵称、学号与举报时间（Q-21、DD-20、D-03）。</p>
+     */
+    private int scanReport(ReportTicket report)
+    {
+        String reportedUserId = resolveReportedUserId(report);
+        if (reportedUserId == null)
+            return 0;
+        // 自己举报自己：不发通知（也不该有这种数据）
+        if (reportedUserId.equals(report.getReporterId()))
+            return 0;
+        String target = reportTargetText(report);
+        int created = 0;
+        switch (report.getStatus())
+        {
+            case PENDING -> created += write(NotificationTemplates.reportSubmitted(report, target, reportedUserId));
+            case DISMISSED ->
+            {
+                created += write(NotificationTemplates.reportDismissedForReported(report, target, reportedUserId));
+                if (report.getReporterId() != null && !report.getReporterId().isBlank())
+                    created += write(NotificationTemplates.reportDismissedForReporter(report, target, report.getReporterId()));
+            }
+            case EFFECTIVE -> created += write(NotificationTemplates.reportSanctioned(report, target, reportedUserId));
+        }
+        return created;
+    }
+
+    /** 解析“被举报人”：举报用户取其 id，举报商品取商品卖家 id */
+    private String resolveReportedUserId(ReportTicket report)
+    {
+        if (report.getReportedUserId() != null && !report.getReportedUserId().isBlank())
+            return report.getReportedUserId();
+        if (report.getReportedItemId() != null && !report.getReportedItemId().isBlank())
+            return items.findById(report.getReportedItemId()).map(Item::getSellerId).orElse(null);
+        return null;
+    }
+
+    /** 举报对象的中性描述（只用商品名，不出现举报人信息） */
+    private String reportTargetText(ReportTicket report)
+    {
+        if (report.getReportedItemId() != null && !report.getReportedItemId().isBlank())
+            return "商品《" + itemTitle(report.getReportedItemId()) + "》";
+        return "你的账号";
+    }
+
     private int write(NotificationDraft draft)
     {
         return writer.write(draft) ? 1 : 0;
@@ -203,12 +277,13 @@ public class StateChangeScannerJob
      * @param scannedOrders  扫描到的订单数
      * @param createdEvents  本次新写入 outbox 的事件数（重复的会被去重，不计入）
      */
-    public record ScanReport(int scannedItems, int scannedOrders, int createdEvents)
+    public record ScanReport(int scannedItems, int scannedOrders, int scannedReports, int createdEvents)
     {
         @Override
         public String toString()
         {
-            return "扫描商品 " + scannedItems + " 件、订单 " + scannedOrders + " 笔，新增通知事件 " + createdEvents + " 条";
+            return "扫描商品 " + scannedItems + " 件、订单 " + scannedOrders + " 笔、举报单 " + scannedReports
+                    + " 条，新增通知事件 " + createdEvents + " 条";
         }
     }
 }
