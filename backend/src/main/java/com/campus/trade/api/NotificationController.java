@@ -1,0 +1,65 @@
+package com.campus.trade.api;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDateTime;
+
+@RestController
+@RequestMapping("/api/me/notifications")
+public class NotificationController {
+    private final JdbcTemplate db;
+
+    public NotificationController(JdbcTemplate db) {
+        this.db = db;
+    }
+
+    public record Notice(
+            long id,
+            String type,
+            String targetId,
+            String title,
+            String state,
+            String reason,
+            LocalDateTime createdAt,
+            boolean read) {}
+
+    @GetMapping
+    public ApiResponse<?> inbox(
+            Authentication user, @RequestParam(defaultValue = "0") long before) {
+        return ApiResponse.ok(
+                db.query(
+                        """
+                        SELECT n.*, i.title FROM s1_notification n
+                        LEFT JOIN item i ON n.entity_type = 'ITEM' AND i.id = n.entity_id
+                        WHERE n.recipient_id = ? AND n.id < ? ORDER BY n.id DESC LIMIT 50
+                        """,
+                        (rows, index) ->
+                                new Notice(
+                                        rows.getLong("id"),
+                                        rows.getString("entity_type"),
+                                        rows.getString("entity_id"),
+                                        rows.getString("title"),
+                                        rows.getString("state"),
+                                        rows.getString("reason"),
+                                        rows.getTimestamp("created_at").toLocalDateTime(),
+                                        rows.getTimestamp("read_at") != null),
+                        user.getName(),
+                        before > 0 ? before : Long.MAX_VALUE));
+    }
+
+    @PutMapping("/{id}/read")
+    public ApiResponse<?> markRead(Authentication user, @PathVariable long id) {
+        int updated =
+                db.update(
+                        """
+                        UPDATE s1_notification SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
+                        WHERE id = ? AND recipient_id = ?
+                        """,
+                        id,
+                        user.getName());
+        if (updated == 0) throw BusinessError.missing("通知不存在");
+        return ApiResponse.ok();
+    }
+}

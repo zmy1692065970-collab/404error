@@ -1,0 +1,62 @@
+package com.campus.trade.service;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Locale;
+
+@Service
+public class StateHistory {
+    private final JdbcTemplate db;
+
+    public StateHistory(JdbcTemplate db) {
+        this.db = db;
+    }
+
+    /** 使用调用者事务。业务状态未提交时，审核记录和收件箱也不能提前可见。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void record(
+            String entityType,
+            String entityId,
+            String oldState,
+            String newState,
+            String actorId,
+            String reason) {
+        String type = entityType.toUpperCase(Locale.ROOT);
+        db.update(
+                """
+INSERT INTO state_transition_log(entity_type, entity_id, previous_state, next_state, actor_id, reason)
+VALUES (?, ?, ?, ?, ?, ?)
+""",
+                type,
+                entityId,
+                oldState,
+                newState,
+                actorId == null ? "SYSTEM" : actorId,
+                reason);
+        if ("ITEM".equals(type)
+                && "PENDING_REVIEW".equals(oldState)
+                && ("LISTED".equals(newState) || "REJECTED".equals(newState))) {
+            db.update(
+                    """
+INSERT INTO s1_notification(recipient_id, entity_type, entity_id, state, reason)
+SELECT seller_id, 'ITEM', id, ?, ? FROM item WHERE id = ?
+""",
+                    newState,
+                    reason,
+                    entityId);
+        } else if ("ACCOUNT".equals(type)) {
+            db.update(
+                    """
+INSERT INTO s1_notification(recipient_id, entity_type, entity_id, state, reason)
+VALUES (?, 'ACCOUNT', ?, ?, ?)
+""",
+                    entityId,
+                    entityId,
+                    newState,
+                    reason);
+        }
+    }
+}

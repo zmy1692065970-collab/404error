@@ -1,0 +1,227 @@
+package com.campus.trade;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.campus.trade.api.*;
+import com.campus.trade.domain.*;
+import com.campus.trade.repo.*;
+import com.campus.trade.service.ItemMediaStore;
+import com.campus.trade.service.ItemService;
+
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.util.*;
+import java.util.concurrent.*;
+
+import javax.imageio.ImageIO;
+
+/** 使用真实事务、行锁、认证状态和数据库，只替换外部对象存储端口。 */
+@SpringBootTest
+@ActiveProfiles("demo")
+class ItemLifecycleTests {
+    @Autowired ItemService service;
+    @Autowired UserRepository users;
+    @Autowired ItemRepository items;
+    @Autowired ItemImageRepository images;
+    @Autowired CategoryRepository categories;
+    @MockBean ItemMediaStore media;
+    String seller;
+    String auditor;
+    String category;
+
+    String account(Role role) {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        return users.save(
+                        new UserAccount(suffix, "测试账号", "测试用户", "计算机学院", "unused", role)
+                                .markDemoVerified())
+                .getId();
+    }
+
+    @BeforeEach
+    void setup() {
+        seller = account(Role.STUDENT);
+        auditor = account(Role.AUDITOR);
+        String key = UUID.randomUUID().toString();
+        category = categories.save(new Category(key, "测试" + key, 9)).getId();
+    }
+
+    ItemRequest form(String price) {
+        return new ItemRequest(
+                category,
+                "程序设计教材",
+                "保存完整",
+                new BigDecimal(price),
+                ItemCondition.LIKE_NEW,
+                DeliveryMethod.IN_PERSON);
+    }
+
+    MockMultipartFile photo(int color) throws Exception {
+        var image = new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, color);
+        var buffer = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", buffer);
+        return new MockMultipartFile("file", "photo.png", "image/png", buffer.toByteArray());
+    }
+
+    String pending() throws Exception {
+        String id = service.create(seller, form("0.10")).getId();
+        service.addImage(id, seller, photo(1));
+        service.submit(id, seller);
+        service.claim(id, auditor);
+        return id;
+    }
+
+    @Test
+    void reviewRejectionResubmissionAndListing() throws Exception {
+        String id = pending();
+        assertThrows(
+                BusinessError.class,
+                () -> service.audit(id, account(Role.AUDITOR), new AuditRequest(true, null)));
+        assertThrows(
+                BusinessError.class,
+                () -> service.audit(id, auditor, new AuditRequest(false, "  ")));
+        assertEquals(
+                ItemStatus.REJECTED,
+                service.audit(id, auditor, new AuditRequest(false, "请核实定价")).getStatus());
+        assertThrows(BusinessError.class, () -> service.submit(id, seller));
+        service.edit(id, seller, form("3.50"));
+        service.edit(id, seller, form("0.1"));
+        assertThrows(BusinessError.class, () -> service.submit(id, seller));
+        service.edit(id, seller, form("5000.00"));
+        assertEquals(ItemStatus.PENDING_REVIEW, service.submit(id, seller).getStatus());
+        service.claim(id, auditor);
+        assertEquals(
+                ItemStatus.LISTED,
+                service.audit(id, auditor, new AuditRequest(true, null)).getStatus());
+        assertEquals(ItemStatus.DELISTED, service.offShelf(id, seller).getStatus());
+        assertEquals(ItemStatus.PENDING_REVIEW, service.onShelf(id, seller).getStatus());
+        service.claim(id, auditor);
+        service.audit(id, auditor, new AuditRequest(true, null));
+        assertEquals(ItemStatus.PENDING_REVIEW, service.edit(id, seller, form("9.90")).getStatus());
+    }
+
+    @Test
+    void validatesDraftAndImageContentsBeforeSubmission() throws Exception {
+        String id =
+                service.create(seller, new ItemRequest(null, null, null, null, null, null)).getId();
+        assertThrows(BusinessError.class, () -> service.submit(id, seller));
+        for (String price : List.of("0.09", "1.001", "5000.01"))
+            assertThrows(BusinessError.class, () -> service.edit(id, seller, form(price)));
+        service.edit(id, seller, form("0.10"));
+        assertThrows(BusinessError.class, () -> service.submit(id, seller));
+        var fake = new MockMultipartFile("file", "sample.png", "image/png", new byte[] {1, 2, 3});
+        assertEquals(
+                "UPLOAD_FAIL",
+                assertThrows(BusinessError.class, () -> service.addImage(id, seller, fake)).code);
+        var large = new MockMultipartFile("file", new byte[5 * 1024 * 1024 + 1]);
+        assertThrows(BusinessError.class, () -> service.addImage(id, seller, large));
+        doThrow(BusinessError.upload("模拟对象存储失败")).when(media).put(anyString(), anyString(), any());
+        assertEquals(
+                502,
+                assertThrows(BusinessError.class, () -> service.addImage(id, seller, photo(1)))
+                        .status);
+        assertEquals(ItemStatus.DRAFT, items.findById(id).orElseThrow().getStatus());
+        assertTrue(images.findByItemIdOrderByPosition(id).isEmpty());
+        reset(media);
+        String first = service.addImage(id, seller, photo(1));
+        assertEquals(first, service.addImage(id, seller, photo(1)));
+        for (int i = 2; i <= 9; i++) service.addImage(id, seller, photo(i));
+        assertThrows(BusinessError.class, () -> service.addImage(id, seller, photo(10)));
+        assertThrows(BusinessError.class, () -> service.imageLinks(id, null));
+        assertThrows(BusinessError.class, () -> service.imageLinks(id, account(Role.STUDENT)));
+        service.removeImage(id, seller, first);
+        assertEquals(8, service.imageLinks(id, seller).size());
+        service.submit(id, seller);
+        assertEquals(8, service.imageLinks(id, auditor).size());
+        service.claim(id, auditor);
+        service.audit(id, auditor, new AuditRequest(true, null));
+        assertEquals(8, service.imageLinks(id, null).size());
+        service.addImage(id, seller, photo(10));
+        assertEquals(ItemStatus.PENDING_REVIEW, items.findById(id).orElseThrow().getStatus());
+    }
+
+    @Test
+    void detectsJpegAndWebpWithoutTrustingClientMime() throws Exception {
+        String id = service.create(seller, form("5.00")).getId();
+        var jpeg = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "jpeg", jpeg);
+        service.addImage(
+                id,
+                seller,
+                new MockMultipartFile(
+                        "file", "x.bin", "application/octet-stream", jpeg.toByteArray()));
+        byte[] webp =
+                Base64.getDecoder()
+                        .decode(
+                                "UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAIAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=");
+        service.addImage(id, seller, new MockMultipartFile("file", "x.png", "image/png", webp));
+        assertEquals(
+                List.of("image/jpeg", "image/webp"),
+                images.findByItemIdOrderByPosition(id).stream()
+                        .map(ItemImage::getContentType)
+                        .toList());
+    }
+
+    @Test
+    void rejectsUnverifiedAndNonOwner() {
+        var user = users.findById(seller).orElseThrow();
+        user.setVerificationStatus(VerificationStatus.UNVERIFIED);
+        users.save(user);
+        assertThrows(BusinessError.class, () -> service.create(seller, form("1.00")));
+        String owner = account(Role.STUDENT);
+        String id = service.create(owner, form("1.00")).getId();
+        assertThrows(BusinessError.class, () -> service.edit(id, seller, form("2.00")));
+        assertEquals(new BigDecimal("1.00"), items.findById(id).orElseThrow().getPrice());
+    }
+
+    @Test
+    void competingApprovalsShareSellerLimitIncludingReservations() throws Exception {
+        String left = pending(), right = pending();
+        for (int i = 0; i < 19; i++) {
+            Item item = service.create(seller, form("2.00"));
+            item.setStatus(i == 0 ? ItemStatus.RESERVED : ItemStatus.LISTED);
+            items.save(item);
+        }
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Boolean>> futures = new ArrayList<>();
+            for (String id : List.of(left, right))
+                futures.add(
+                        pool.submit(
+                                () -> {
+                                    start.await();
+                                    try {
+                                        service.audit(id, auditor, new AuditRequest(true, null));
+                                        return true;
+                                    } catch (BusinessError ex) {
+                                        assertEquals("RULE_VIOLATION", ex.code);
+                                        return false;
+                                    }
+                                }));
+            start.countDown();
+            assertNotEquals(
+                    futures.get(0).get(10, TimeUnit.SECONDS),
+                    futures.get(1).get(10, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(
+                20,
+                items.countBySellerIdAndStatusIn(
+                        seller, List.of(ItemStatus.LISTED, ItemStatus.RESERVED)));
+        String draft = service.create(seller, form("2.00")).getId();
+        service.addImage(draft, seller, photo(1));
+        assertThrows(BusinessError.class, () -> service.submit(draft, seller));
+    }
+}

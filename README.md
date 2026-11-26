@@ -1,98 +1,84 @@
-# 拾光校园（首版）
+# 拾光校园 · S1 校园二手交易平台
 
-校园二手交易平台的首版可运行工程：Spring Boot REST API、Vue 3 + Vite 前端，以及 H2 演示数据库或 MySQL 持久化数据库。
+Vue 3 前端通过 Spring Boot REST API 操作商品、身份认证与审核。运行时使用 PostgreSQL 保存业务记录、Flyway 升级表结构、MinIO 保存私有图片。应用在启动时用 Hibernate 校验实体和表是否匹配。
 
-首版后端使用 Spring Data JPA 完成可运行闭环，同时保留 MyBatis-Plus 3.5.7 依赖，便于下一轮按课程要求迁移 Mapper 实现。
+## 本机 Windows 演示
 
-## 环境要求
+需要 Java 17、Maven、Node.js 20+ 和 pnpm 9+。本机已在 `%LOCALAPPDATA%/campus-trade-tools` 安装 PostgreSQL 16 和 MinIO。换机时把包含 bin、lib、share 的 Windows PostgreSQL 16 目录放在该目录下的 `pg16`，把 MinIO 服务端放在 `minio/minio.exe`。
 
-- Windows 10/11 PowerShell 5.1+（PowerShell 7 也可）
-- Java 17+
-- Maven 3.9+
-- Node.js 20+（含 pnpm 9+）
-- MySQL 8+（仅使用 MySQL 模式时需要，且 `mysql.exe` 在 `PATH`）
+从项目根目录在 PowerShell 运行
 
-## 最快启动：H2 演示模式
-
-在项目根目录执行：
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
+~~~powershell
 ./scripts/start-demo.ps1
-```
+~~~
 
-脚本会在两个 PowerShell 窗口中启动 API 和前端，并在缺少 `frontend\node_modules` 时执行 `pnpm install`。访问：
+浏览器打开 `http://localhost:5173`，API 位于 `http://localhost:8081/api`。脚本检查端口、启动本地依赖、构建后端并启动 Vite。若端口已有服务，可使用 `-ApiPort 18081 -FrontendPort 15173`。按 Ctrl+C 结束本次前后端。PostgreSQL 与 MinIO 继续保存数据。
 
-- 前端：http://localhost:5173
-- API：http://localhost:8080
-- H2 控制台：http://localhost:8080/h2-console（如后端启用该端点）
+首次运行会在 `%LOCALAPPDATA%/campus-trade-demo` 创建数据目录和独立随机凭据。PostgreSQL 监听 127.0.0.1:55433，MinIO API 和控制台分别使用 19000、19001，均绑定回环地址。备份时应同时保管数据库、对象目录和 `settings.json` 中的密钥。商品图片的私有桶在首次上传时创建。
 
-演示账号（仅用于本地 H2 演示，密码不得用于生产）：
-
-| 角色 | 学号 | 密码 |
+| 演示身份 | 学号 | 密码 |
 | --- | --- | --- |
-| 学生 | `20230001` | `demo123` |
-| 管理员 | `90000001` | `admin123` |
-| 审核员 | `90000002` | `audit123` |
+| 卖家 | 20230001 | demo123 |
+| 买家 | 20230002 | demo123 |
+| 审核员 | 90000002 | audit123 |
+| 管理员 | 90000001 | admin123 |
 
-如启动日志显示后端尚未完成演示数据初始化，可先使用注册页面创建学生账号；管理员和审核员账号由首版演示初始化提供。
+只有 demo 环境的空账号库会写入这些账号。已有数据库沿用原来的密码、商品和审核记录。演示认证票据为 `S1-DEMO-20260001`，对应学号 20260001、姓名陈同学、计算机学院。
 
-## MySQL 模式
+## IntelliJ IDEA 与分开启动
 
-先确认 MySQL 服务已启动，并在当前 PowerShell 会话设置连接参数（默认值见下方）：
+将 `backend/pom.xml` 导入为 Maven 工程，使用 JDK 17。先在项目根目录运行 `. ./scripts/start-services.ps1`。脚本会创建供 IDE 读取的本地环境文件 `%LOCALAPPDATA%/campus-trade-demo/idea.env`。在 Application 运行配置选 `com.campus.trade.CampusTradeApplication`、backend 模块、上述环境文件，并设置程序参数 `--spring.profiles.active=demo --server.port=8081`。
 
-```powershell
-$env:DB_HOST = 'localhost'
-$env:DB_PORT = '3306'
-$env:DB_NAME = 'campus_trade'
-$env:DB_USER = 'root'
-$env:DB_PASSWORD = 'change-me'
-Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\start-mysql.ps1
-```
+在独立终端启动前端
 
-脚本依次执行 `database\init_schema.sql` 和 `database\demo_migration.sql`，再以 `mysql` profile 启动 API，并启动 Vite 前端。也可直接传参：
-
-```powershell
-.\scripts\start-mysql.ps1 -DbHost localhost -DbPort 3306 -DbName campus_trade -DbUser root -DbPassword 'change-me'
-```
-
-MySQL 模式不会自动写入演示账号；需要通过注册接口或项目自己的数据导入流程创建账号。数据库迁移为幂等的，可重复执行。
-
-## 分开启动 API 与前端
-
-```powershell
-cd backend
-mvn package '-DskipTests'
-java -jar target/campus-trade-0.1.0.jar --spring.profiles.active=demo
-```
-
-另开一个 PowerShell：
-
-```powershell
+~~~powershell
 cd frontend
-pnpm install
-$env:VITE_API_BASE = 'http://localhost:8080/api'
+pnpm install --frozen-lockfile
 pnpm dev
-```
+~~~
 
-生产构建检查：
+也可在项目根目录从同一 PowerShell 终端运行后端
 
-```powershell
-cd frontend
+~~~powershell
+. ./scripts/start-services.ps1
+cd backend
+mvn spring-boot:run '-Dspring-boot.run.profiles=demo'
+~~~
+
+## Docker Compose
+
+容器部署含应用、PostgreSQL 和 MinIO。应用镜像打包 Vue 静态页面。将以下变量配置在部署主机环境或项目根目录的本地 `.env` 文件中。数据库口令、JWT 密钥与 MinIO 私钥每项至少 32 个字符。身份加密密钥是 32 个随机字节的 Base64 编码，各密钥独立生成并持久保存。
+
+| 环境变量 | 用途 |
+| --- | --- |
+| DB_PASSWORD | PostgreSQL 密码 |
+| APP_JWT_SECRET | 登录令牌签名 |
+| CAMPUS_IDENTITY_KEY | 敏感身份字段的加密与检索 |
+| MINIO_ACCESS_KEY、MINIO_SECRET_KEY | 私有对象读写凭据 |
+| MINIO_PUBLIC_ENDPOINT | 浏览器可访问的 MinIO 签名地址，Compose 本机默认为 http://localhost:9000 |
+| SPRING_PROFILES_ACTIVE | Compose 默认 demo，正式环境指定 prod |
+| IDENTITY_ENDPOINT、IDENTITY_SECRET | 正式学校身份验证 HTTPS 接口及验证凭据 |
+
+Windows 用户可从本机演示脚本已生成的 `idea.env` 选用前五个必需变量并设置到当前终端，也可以直接点载 `. ./scripts/start-services.ps1` 导入这些变量。Compose 会覆盖数据库和内部对象存储地址，使用独立的命名卷。
+
+~~~powershell
+docker compose up -d --build
+docker compose logs app
+~~~
+
+访问 `http://localhost:8081`。普通 `docker compose down` 保留命名卷。库版本由 `backend/src/main/resources/db/migration/common` 管理。发布新表或字段时新增版本化 SQL；已执行的迁移保持原校验和。直接运行 JAR 默认是 prod。外部 PostgreSQL 可通过 DB_URL（完整 JDBC 地址）和 DB_USER 配置。
+
+## 回归验证
+
+~~~powershell
+cd backend
+mvn test '-DforkCount=0'
+cd ../frontend
 pnpm build
-```
+~~~
 
-## 当前范围与限制
+默认 JUnit 使用测试作用域的 H2 执行同一组 Flyway 脚本。要在 PostgreSQL 上跑回归，请使用独立的空测试库，通过 SPRING_DATASOURCE_URL、SPRING_DATASOURCE_USERNAME、SPRING_DATASOURCE_PASSWORD 指向该库。启用真实对象存储测试时设置 RUN_MINIO_TEST=true，并提供 MinIO 连接变量。
 
-- 学校统一身份认证是教学模拟，不连接真实校方系统。
-- 不包含在线支付、真实物流或对象存储；图片地址使用前端/演示数据。
-- 首版覆盖商品浏览、发布审核、收藏、咨询、下单和基础管理流程；复杂退货争议、自动定时处置、统计导出等留待后续迭代。
-- `database\init_schema.sql` 是原始设计表结构；`demo_migration.sql` 仅补充应用首版所需的密码哈希和角色字段。
-- 默认 JWT 密钥和演示密码仅适合本地开发，部署前必须替换并使用安全密钥管理。
+本次 S1 在 PostgreSQL 16.6 和本机 MinIO 上完成了 24 项后端测试。另用独立数据库从注册开始，依次完成学生认证、修改资料、保存草稿、上传实物图、驳回、修改并重审上架。停止并重新启动 Java 进程后，用同一账号确认商品编号、价格、图片内容、驳回原因、审核结果和通知已读状态均保留。
 
-
-
-
-
-
+旧版 H2 内存实例中的数据需要在关闭旧进程前单独导出。本项目的 Flyway 脚本负责 PostgreSQL 表结构升级，不会自动复制旧实例中的业务数据。

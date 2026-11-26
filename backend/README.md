@@ -1,20 +1,15 @@
-# Campus Trade Backend
+# 后端开发
 
-Spring Boot 3.3.5 / Java 17 service for the campus second-hand marketplace.
+Java 17、Spring Boot 3.3.5、Spring Data JPA。开发与部署使用 PostgreSQL，MinIO 提供私有商品图片存储。启动时 Flyway 应用 V1 起的增量 SQL，随后 Hibernate 校验映射。数据库口令、JWT 签名密钥、身份加密密钥与对象存储凭据均从环境注入。
 
-## Run locally
+在项目根目录运行以下命令启动本地服务，再运行 API
 
-```powershell
-mvn spring-boot:run
-```
+~~~powershell
+. ./scripts/start-services.ps1
+cd backend
+mvn spring-boot:run '-Dspring-boot.run.profiles=demo'
+~~~
 
-The default `demo` profile uses an in-memory H2 database and seeds these accounts:
+API 默认监听 8081。prod 使用外部身份适配器，demo 使用教学账号。数据库连接参数、本机数据与密钥位置、IDEA 启动配置和容器部署步骤见项目根 README.md。
 
-- `90000001` / `admin123` (administrator)
-- `90000002` / `audit123` (auditor)
-- `20230001` / `demo123` (seller)
-- `20230002` / `demo123` (buyer)
-
-Use `--spring.profiles.active=mysql` with `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` to connect to MySQL. The original `database/init_schema.sql` remains the source schema; Hibernate `update` adds the demo application's password and role columns when required.
-
-All responses use `{code,message,data}`. Authenticated calls send `Authorization: Bearer <token>` from `/api/auth/login`.
+测试执行 `mvn test '-DforkCount=0'`。H2 与其凭据位于测试作用域，生产 JAR 仅包含 PostgreSQL JDBC 驱动。

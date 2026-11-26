@@ -1,5 +1,61 @@
 package com.campus.trade.security;
-import io.jsonwebtoken.Claims; import io.jsonwebtoken.JwtException; import jakarta.servlet.*; import jakarta.servlet.http.*; import org.springframework.security.authentication.UsernamePasswordAuthenticationToken; import org.springframework.security.core.authority.SimpleGrantedAuthority; import org.springframework.security.core.context.SecurityContextHolder; import org.springframework.stereotype.Component; import org.springframework.web.filter.OncePerRequestFilter; import java.io.IOException; import java.util.List;
-@Component public class JwtFilter extends OncePerRequestFilter { private final JwtService jwt; public JwtFilter(JwtService jwt){this.jwt=jwt;} protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)throws ServletException,IOException{String h=req.getHeader("Authorization"); if(h!=null&&h.startsWith("Bearer ")){try{Claims c=jwt.claims(h.substring(7)); var auth=new UsernamePasswordAuthenticationToken(c.getSubject(),null,List.of(new SimpleGrantedAuthority("ROLE_"+c.get("role",String.class)))); SecurityContextHolder.getContext().setAuthentication(auth);}catch(JwtException ignored){}} chain.doFilter(req,res);} }
 
+import com.campus.trade.domain.*;
+import com.campus.trade.repo.UserRepository;
 
+import io.jsonwebtoken.JwtException;
+
+import jakarta.servlet.*;
+import jakarta.servlet.http.*;
+
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+import java.util.ArrayList;
+
+@Component
+public class JwtFilter extends OncePerRequestFilter {
+    private final JwtService jwt;
+    private final UserRepository users;
+
+    public JwtFilter(JwtService jwt, UserRepository users) {
+        this.jwt = jwt;
+        this.users = users;
+    }
+
+    @Override
+    protected void doFilterInternal(
+            HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith("Bearer ")) {
+            try {
+                String id = jwt.claims(header.substring(7)).getSubject();
+                users.findAccessById(id).ifPresent(access -> authenticate(id, access));
+            } catch (JwtException | IllegalArgumentException invalidToken) {
+                SecurityContextHolder.clearContext();
+            }
+        }
+        chain.doFilter(request, response);
+    }
+
+    /** 认证通过、限权和角色变更后，已有令牌从下一次请求起应用新权限。 */
+    private void authenticate(String id, UserRepository.Access access) {
+        var authorities = new ArrayList<SimpleGrantedAuthority>();
+        boolean active = access.getAccountStatus() == AccountStatus.ACTIVE;
+        if (active) authorities.add(new SimpleGrantedAuthority("ROLE_" + access.getRole()));
+        if (access.getRole() == Role.STUDENT
+                && access.getVerificationStatus() == VerificationStatus.VERIFIED) {
+            if (active) authorities.add(new SimpleGrantedAuthority("TRADE_CREATE"));
+            if (active || access.getAccountStatus() == AccountStatus.RESTRICTED) {
+                authorities.add(new SimpleGrantedAuthority("TRADE_HISTORY"));
+            }
+        }
+        var authentication = new UsernamePasswordAuthenticationToken(id, null, authorities);
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+}

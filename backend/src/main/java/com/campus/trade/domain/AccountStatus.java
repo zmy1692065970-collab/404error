@@ -1,1 +1,9 @@
-package com.campus.trade.domain; public enum AccountStatus { ACTIVE, RESTRICTED, BANNED }
+package com.campus.trade.domain;
+
+public enum AccountStatus {
+    UNVERIFIED,
+    VERIFYING,
+    ACTIVE,
+    RESTRICTED,
+    BANNED
+}

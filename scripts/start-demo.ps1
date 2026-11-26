@@ -1,36 +1,39 @@
 [CmdletBinding()]
-param(
-    [switch]$InstallFrontend
-)
-
+param([switch]$InstallFrontend, [int]$ApiPort = 8081, [int]$FrontendPort = 5173)
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$backendRoot = Join-Path $repoRoot 'backend'
 $frontendRoot = Join-Path $repoRoot 'frontend'
-
-if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
-    throw 'Java 17+ is required. Install Java and ensure java.exe is on PATH.'
+$backendRoot = Join-Path $repoRoot 'backend'
+foreach ($tool in @('java', 'mvn', 'pnpm')) {
+    if (!(Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool must be on PATH." }
 }
-if (-not (Get-Command mvn -ErrorAction SilentlyContinue)) {
-    throw 'Maven is required. Install Maven and ensure mvn.cmd is on PATH.'
+foreach ($port in @($ApiPort, $FrontendPort)) {
+    if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
+        throw "Port $port is already in use. Stop its service or supply -ApiPort and -FrontendPort."
+    }
 }
-if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
-    throw 'Node.js 20+ and pnpm 9+ are required. Install Node.js and ensure pnpm.cmd is on PATH.'
-}
-
-if ($InstallFrontend -or -not (Test-Path (Join-Path $frontendRoot 'node_modules'))) {
-    Write-Host 'Installing frontend dependencies...'
+. (Join-Path $PSScriptRoot 'start-services.ps1')
+$env:VITE_API_BASE = "http://127.0.0.1:$ApiPort/api"
+if ($InstallFrontend -or !(Test-Path (Join-Path $frontendRoot 'node_modules'))) {
     Push-Location $frontendRoot
-    try { pnpm install } finally { Pop-Location }
+    try {
+        pnpm.cmd install --frozen-lockfile
+        if ($LASTEXITCODE -ne 0) { throw 'Frontend dependency installation failed.' }
+    } finally { Pop-Location }
 }
-
-$backendCommand = "Set-Location -LiteralPath '$backendRoot'; mvn package '-DskipTests'; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }; java -jar target/campus-trade-0.1.0.jar --spring.profiles.active=demo"
-$frontendCommand = "`$env:VITE_API_BASE='http://localhost:8080/api'; Set-Location -LiteralPath '$frontendRoot'; pnpm dev"
-Start-Process -FilePath 'powershell.exe' -WorkingDirectory $backendRoot -ArgumentList @('-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', $backendCommand) | Out-Null
-Start-Process -FilePath 'powershell.exe' -WorkingDirectory $frontendRoot -ArgumentList @('-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', $frontendCommand) | Out-Null
-
-Write-Host 'Backend:  http://localhost:8080 (H2 demo profile)'
-Write-Host 'Frontend: http://localhost:5173'
-Write-Host 'Close the two spawned PowerShell windows to stop the services.'
-
-
+Push-Location $backendRoot
+try {
+    mvn.cmd -ntp clean package '-DskipTests'
+    if ($LASTEXITCODE -ne 0) { throw 'Backend build failed.' }
+    $vite = Start-Job -ArgumentList $frontendRoot,$FrontendPort,$env:VITE_API_BASE -ScriptBlock {
+        param($path,$port,$base)
+        Set-Location -LiteralPath $path
+        $env:VITE_API_BASE = $base
+        pnpm.cmd dev --port $port --strictPort
+    }
+    try {
+        Write-Host "Frontend http://localhost:$FrontendPort ; API http://127.0.0.1:$ApiPort/api"
+        java -jar target/campus-trade-0.1.0.jar '--spring.profiles.active=demo' '--server.address=127.0.0.1' "--server.port=$ApiPort"
+        if ($LASTEXITCODE -ne 0) { throw 'Backend stopped with an error.' }
+    } finally { Stop-Job $vite; Receive-Job $vite; Remove-Job $vite }
+} finally { Pop-Location }

@@ -1,5 +1,7 @@
 # 校园集市首版 Implementation Plan
 
+> 历史快照：本文件记录首版交付时的架构和覆盖情况。S1 的运行环境、数据迁移与启动方式以项目根 README.md 及版本化 SQL 为准。
+
 > **For agentic workers:** Use subagent-driven-development in this session, with separate backend/frontend ownership and integration review.
 
 **Goal:** 交付可运行、可修改、有真实持久化交易流程的校园二手平台。

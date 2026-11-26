@@ -1,4 +1,53 @@
 package com.campus.trade.domain;
-import jakarta.persistence.*; import lombok.*; import java.math.BigDecimal; import java.time.LocalDateTime; import java.util.UUID;
-@Entity @Table(name="item") @Getter @Setter @NoArgsConstructor
-public class Item { @Id private String id=UUID.randomUUID().toString(); @Column(nullable=false) private String sellerId; @Column(nullable=false) private String categoryId; @Column(nullable=false,length=40) private String title; @Column(nullable=false,length=1000) private String description; @Column(nullable=false,precision=10,scale=2) private BigDecimal price; @Enumerated(EnumType.STRING) private ItemCondition itemCondition; @Enumerated(EnumType.STRING) private DeliveryMethod deliveryMethod; @Enumerated(EnumType.STRING) private ItemStatus status=ItemStatus.DRAFT; private String rejectReason; private int viewCount; private LocalDateTime publishedAt; private LocalDateTime listedAt; private LocalDateTime createdAt=LocalDateTime.now(); @Version private long version; }
+
+import jakarta.persistence.*;
+
+import lombok.*;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+@Entity
+@Table(name = "item")
+@Getter
+@Setter
+@NoArgsConstructor
+public class Item {
+
+    @Id private String id = UUID.randomUUID().toString();
+
+    @Column(nullable = false)
+    private String sellerId;
+
+    private String categoryId;
+
+    @Column(length = 40)
+    private String title;
+
+    @Column(length = 1000)
+    private String description;
+
+    @Column(precision = 10, scale = 2)
+    private BigDecimal price;
+
+    @Enumerated(EnumType.STRING)
+    private ItemCondition itemCondition;
+
+    @Enumerated(EnumType.STRING)
+    private DeliveryMethod deliveryMethod;
+
+    @Enumerated(EnumType.STRING)
+    private ItemStatus status = ItemStatus.DRAFT;
+
+    private String claimedBy;
+    @com.fasterxml.jackson.annotation.JsonIgnore private String rejectedDigest;
+    private String rejectReason;
+    private int viewCount;
+    private LocalDateTime publishedAt;
+    private LocalDateTime listedAt;
+    private LocalDateTime createdAt = LocalDateTime.now();
+
+    // JPA 在更新时核对版本号，防止旧数据覆盖较新的商品状态。
+    @Version private long version;
+}

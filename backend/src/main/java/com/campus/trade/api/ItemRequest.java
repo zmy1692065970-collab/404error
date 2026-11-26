@@ -1,1 +1,17 @@
-package com.campus.trade.api; import com.campus.trade.domain.*; import jakarta.validation.constraints.*; import java.math.BigDecimal; public record ItemRequest(@NotBlank String categoryId,@NotBlank @Size(min=4,max=40) String title,@NotBlank @Size(max=1000) String description,@DecimalMin("0.10") @DecimalMax("5000.00") BigDecimal price,@NotNull ItemCondition itemCondition,@NotNull DeliveryMethod deliveryMethod){}
+package com.campus.trade.api;
+
+import com.campus.trade.domain.DeliveryMethod;
+import com.campus.trade.domain.ItemCondition;
+
+import jakarta.validation.constraints.Size;
+
+import java.math.BigDecimal;
+
+/** 草稿允许空字段，送审时才验证完整性。PUT 请求提交完整的编辑表单。 */
+public record ItemRequest(
+        String categoryId,
+        @Size(max = 40) String title,
+        @Size(max = 1000) String description,
+        BigDecimal price,
+        ItemCondition itemCondition,
+        DeliveryMethod deliveryMethod) {}

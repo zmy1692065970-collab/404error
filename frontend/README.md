@@ -1,34 +1,19 @@
 # 拾光校园前端
 
-Vue 3.5 + Element Plus 2.8 + Vite 5.4 的校园二手市场首版界面。页面覆盖集市搜索与筛选、商品详情、登录/注册、发布闲置、收藏、消息、订单、个人中心和管理员审核工作台。
+## 在 IDEA 中运行
 
-## 本地运行
+先按项目根目录 README 的步骤启动 PostgreSQL、MinIO 和 Spring Boot。在 IDEA 打开终端，切换到 `frontend` 目录后执行以下 PowerShell 命令。
 
-```bash
-pnpm install
-pnpm dev
-pnpm build
+```powershell
+pnpm.cmd install --frozen-lockfile
+pnpm.cmd dev
 ```
 
-默认 API 前缀是 `/api`，可通过 `VITE_API_BASE` 改成后端地址，例如 `VITE_API_BASE=http://localhost:8080/api pnpm dev`。后端不可用时，首页、收藏、发布、订单和登录仍可使用本地演示数据，方便先体验交互。
+打开 Vite 输出的本地地址。浏览器通过同源的 `/api` 请求后端，Vite 默认转发到 `127.0.0.1:8081`。若 IDEA 使用其他端口，先设置 `$env:VITE_API_BASE = 'http://127.0.0.1:实际端口/api'`，再启动 Vite。生产构建命令是 `pnpm.cmd build`。
 
-## API 假设
+## S1 操作顺序
 
-后端统一返回 `{ code, message, data }`，成功时 `code: 0`，使用 `Authorization: Bearer <token>`。前端客户端目前调用：
-
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| POST | `/auth/login` | 登录，返回 `{ token, user }` |
-| POST | `/auth/register` | 注册 |
-| GET | `/items` | 商品列表，支持 `q/category` 查询参数 |
-| GET | `/items/:id` | 商品详情 |
-| POST/DELETE | `/items/:id/favorite` | 收藏/取消收藏 |
-| POST | `/items` | 发布商品，初始状态应为 `PENDING_REVIEW` |
-| GET | `/orders` | 当前用户订单 |
-| POST | `/orders` | 创建订单，body 为 `{ itemId, agreedDeliveryTime, agreedDeliveryPlace }` |
-| GET | `/messages` | 会话列表 |
-| GET | `/admin/items/pending` | 管理端待审核商品 |
-| POST | `/admin/items/:id/audit` | 审核商品，body 为 `{ approved, rejectReason }` |
-
-列表接口可以直接返回数组，也可以将数组放在 `data` 中。若后端采用不同字段命名，在 `src/api/client.js` 统一映射即可，页面组件已经将演示数据和远端数据解耦。
-
+1. 用学号、姓名、学院和密码注册并登录，进入「个人中心」提交校园身份核验。教学模式的测试身份由页面给出。
+2. 认证通过后，可以维护个人资料。在「发布闲置」保存草稿，填写商品信息、添加实物图片后提交审核。
+3. 审核员在「审核工作台」领取商品，核对描述、价格和图片后通过或填写驳回原因。卖家在「消息中心」和「我的发布」查看结果。
+4. 已上架商品会出现在集市。卖家可在「我的发布」下架后修改并重新送审。注册、认证、发布和审核均以服务端结果为准。

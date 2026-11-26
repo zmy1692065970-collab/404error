@@ -1,3 +1,92 @@
 package com.campus.trade.api;
-import com.campus.trade.domain.*; import com.campus.trade.repo.CategoryRepository; import com.campus.trade.service.ItemService; import jakarta.validation.Valid; import org.springframework.security.core.Authentication; import org.springframework.web.bind.annotation.*; import java.util.*;
-@RestController @RequestMapping("/api") public class ItemController {private final ItemService service; private final CategoryRepository categories; public ItemController(ItemService s,CategoryRepository c){service=s;categories=c;} @GetMapping("/items") public ApiResponse<?> search(@RequestParam(required=false)String q,@RequestParam(required=false)String category){return ApiResponse.ok(service.search(q,category));} @GetMapping("/items/{id}") public ApiResponse<?> get(@PathVariable String id){return ApiResponse.ok(service.get(id));} @GetMapping("/categories") public ApiResponse<?> categories(){return ApiResponse.ok(categories.findByActiveTrueOrderBySortOrderAsc());} @PostMapping("/items") public ApiResponse<?> create(Authentication a,@Valid @RequestBody ItemRequest r){return ApiResponse.ok(service.create(a.getName(),r));} @PostMapping("/items/{id}/submit") public ApiResponse<?> submit(Authentication a,@PathVariable String id){return ApiResponse.ok(service.submit(id,a.getName()));} @PostMapping("/items/{id}/favorite") public ApiResponse<?> fav(Authentication a,@PathVariable String id){service.favorite(a.getName(),id);return ApiResponse.ok();} @DeleteMapping("/items/{id}/favorite") public ApiResponse<?> unfav(Authentication a,@PathVariable String id){service.unfavorite(a.getName(),id);return ApiResponse.ok();} @GetMapping("/me/favorites") public ApiResponse<?> favorites(Authentication a){return ApiResponse.ok(service.favorites(a.getName()));} }
+
+import com.campus.trade.domain.*;
+import com.campus.trade.repo.CategoryRepository;
+import com.campus.trade.service.ItemService;
+
+import jakarta.validation.Valid;
+
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.*;
+
+@RestController
+@RequestMapping("/api")
+public class ItemController {
+
+    private final ItemService service;
+    private final CategoryRepository categories;
+
+    public ItemController(ItemService s, CategoryRepository c) {
+        service = s;
+        categories = c;
+    }
+
+    @GetMapping("/items")
+    public ApiResponse<?> search(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String category) {
+        return ApiResponse.ok(service.search(q, category));
+    }
+
+    @GetMapping("/items/{id}")
+    public ApiResponse<?> get(@PathVariable String id) {
+        return ApiResponse.ok(service.get(id));
+    }
+
+    @GetMapping("/categories")
+    public ApiResponse<?> categories() {
+        return ApiResponse.ok(categories.findByActiveTrueOrderBySortOrderAsc());
+    }
+
+    @PostMapping("/items")
+    public ApiResponse<?> create(Authentication a, @Valid @RequestBody ItemRequest r) {
+        return ApiResponse.ok(service.create(a.getName(), r));
+    }
+
+    @PutMapping("/items/{id}")
+    public ApiResponse<?> edit(
+            Authentication actor,
+            @PathVariable String id,
+            @Valid @RequestBody ItemRequest request) {
+        return ApiResponse.ok(service.edit(id, actor.getName(), request));
+    }
+
+    @PostMapping("/items/{id}/off-shelf")
+    public ApiResponse<?> offShelf(Authentication actor, @PathVariable String id) {
+        return ApiResponse.ok(service.offShelf(id, actor.getName()));
+    }
+
+    @PostMapping("/items/{id}/on-shelf")
+    public ApiResponse<?> onShelf(Authentication actor, @PathVariable String id) {
+        return ApiResponse.ok(service.onShelf(id, actor.getName()));
+    }
+
+    @PostMapping("/items/{id}/submit")
+    public ApiResponse<?> submit(Authentication a, @PathVariable String id) {
+        return ApiResponse.ok(service.submit(id, a.getName()));
+    }
+
+    @PostMapping("/items/{id}/favorite")
+    public ApiResponse<?> fav(Authentication a, @PathVariable String id) {
+        service.favorite(a.getName(), id);
+        return ApiResponse.ok();
+    }
+
+    @DeleteMapping("/items/{id}/favorite")
+    public ApiResponse<?> unfav(Authentication a, @PathVariable String id) {
+        service.unfavorite(a.getName(), id);
+        return ApiResponse.ok();
+    }
+
+    @GetMapping("/me/items")
+    public ApiResponse<?> mine(Authentication a) {
+        return ApiResponse.ok(service.mine(a.getName()));
+    }
+
+    @GetMapping("/me/favorites")
+    public ApiResponse<?> favorites(Authentication a) {
+        return ApiResponse.ok(service.favorites(a.getName()));
+    }
+}
