@@ -40,6 +40,14 @@ pnpm install --frozen-lockfile
 pnpm dev
 ~~~
 
+构建前端时如果报 `[vite:esbuild-transpile] remove ...\Temp\esbuild-...: Access is denied.`，说明安全软件锁住了系统临时目录。把临时目录指向项目内的 `.tmp`（已被 `.gitignore` 忽略）再构建即可：
+
+~~~powershell
+New-Item -ItemType Directory -Force .tmp | Out-Null
+$env:TMPDIR = "$PWD\.tmp"; $env:TEMP = "$PWD\.tmp"; $env:TMP = "$PWD\.tmp"
+pnpm build
+~~~
+
 也可在项目根目录从同一 PowerShell 终端运行后端
 
 ~~~powershell
