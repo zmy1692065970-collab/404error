@@ -396,6 +396,10 @@ async function loadList(target) {
       const rows = await api.listOrders()
       if (revision === listRevision) orders.value = rows.map(orderRow)
     } else if (target === 'admin') {
+      // 商品审核队列只对审核员开放（/api/admin/items/pending 需要 ROLE_AUDITOR），
+      // 管理员进治理工作台时不应再请求它，否则会收到 403 并显示“没有操作权限”。
+      auditRows.value = []
+      if (!canAudit.value) return
       const rows = await api.adminAudit()
       if (revision === listRevision)
         auditRows.value = rows.map((row) => ({
