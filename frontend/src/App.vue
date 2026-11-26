@@ -10,6 +10,9 @@ import ConsultationInbox from './components/ConsultationInbox.vue'
 import OrderActions from './components/OrderActions.vue'
 import OrderAppointment from './components/OrderAppointment.vue'
 import NoticeInbox from './components/NoticeInbox.vue'
+import ReportDialog from './components/ReportDialog.vue'
+import MyGovernance from './components/MyGovernance.vue'
+import GovernanceWorkbench from './components/GovernanceWorkbench.vue'
 
 const page = ref('home')
 const query = ref('')
@@ -31,6 +34,16 @@ const authMode = ref('login')
 const user = ref(null)
 const isLoggedIn = computed(() => Boolean(user.value))
 const canAudit = computed(() => user.value?.role === 'AUDITOR')
+// 治理工作台对管理员与审核员同时开放：审核员领取核实，管理员决定处置与复核。
+const canGovern = computed(() => ['ADMIN', 'AUDITOR'].includes(user.value?.role))
+const showReport = ref(false)
+const reportItem = ref(null)
+
+function openReport(item) {
+  if (!requireLogin()) return
+  reportItem.value = item
+  showReport.value = true
+}
 const busy = ref(false)
 
 const categoryRows = ref([])
@@ -86,7 +99,7 @@ const pageMeta = computed(
       messages: ['消息中心', '查看交易与审核通知，收发商品咨询'],
       orders: ['我的订单', '每一次交接，都值得被认真记录'],
       profile: ['个人中心', '管理资料、认证与交易记录'],
-      admin: ['审核工作台', '守护每一件在校园里流转的好物'],
+      admin: ['治理工作台', '审核商品、受理举报，共同维护校园交易秩序'],
     })[page.value] || ['拾光校园', '让闲置找到下一位主人'],
 )
 
@@ -126,7 +139,7 @@ function navigate(target) {
     !requireLogin()
   )
     return
-  if (target === 'admin' && !canAudit.value) return
+  if (target === 'admin' && !canGovern.value) return
   buying.value = false
   if (target === 'orders') rememberOrders()
   else sessionStorage.removeItem('campus-order-page')
@@ -594,8 +607,8 @@ onMounted(async () => {
               <el-dropdown-menu>
                 <el-dropdown-item @click="navigate('profile')">个人中心</el-dropdown-item>
                 <el-dropdown-item @click="navigate('favorites')">我的收藏</el-dropdown-item>
-                <el-dropdown-item v-if="canAudit" @click="navigate('admin')">
-                  审核工作台
+                <el-dropdown-item v-if="canGovern" @click="navigate('admin')">
+                  治理工作台
                 </el-dropdown-item>
                 <el-dropdown-item divided @click="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
@@ -801,6 +814,13 @@ onMounted(async () => {
                 >
                   我想要
                 </el-button>
+                <el-button
+                  v-if="user && selectedItem.sellerId !== user.id"
+                  size="large"
+                  @click="openReport(selectedItem)"
+                >
+                  举报商品
+                </el-button>
               </div>
               <p class="safe-note">
                 <el-icon><CircleCheck /></el-icon>
@@ -894,10 +914,13 @@ onMounted(async () => {
         </section>
       </template>
 
-      <IdentityPanel v-else-if="page === 'profile'" :user="user" @updated="user = $event" />
+      <template v-else-if="page === 'profile'">
+        <IdentityPanel :user="user" @updated="user = $event" />
+        <MyGovernance :user="user" />
+      </template>
       <template v-else-if="page === 'admin'">
         <section class="admin-page">
-          <div class="form-card audit-card">
+          <div v-if="canAudit" class="form-card audit-card">
             <div class="split-title">
               <div>
                 <span class="eyebrow">MODERATION QUEUE</span>
@@ -944,6 +967,7 @@ onMounted(async () => {
               </el-table-column>
             </el-table>
           </div>
+          <GovernanceWorkbench :user="user" />
         </section>
       </template>
     </main>
@@ -964,6 +988,8 @@ onMounted(async () => {
         <small>© 2026 拾光校园 · 仅供校园教学演示</small>
       </div>
     </footer>
+
+    <ReportDialog v-model="showReport" :item="reportItem" />
 
     <el-dialog v-model="showAuth" width="420px" class="auth-dialog" :show-close="false">
       <div class="auth-head">

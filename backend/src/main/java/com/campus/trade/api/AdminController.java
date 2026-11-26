@@ -38,21 +38,7 @@ public class AdminController {
         return ApiResponse.ok(service.audit(id, a.getName(), r));
     }
 
-    @GetMapping("/reports")
-    public ApiResponse<?> reports() {
-        return ApiResponse.ok(reports.findByStatusOrderByCreatedAtDesc(ReportStatus.PENDING));
-    }
-
-    @PostMapping("/reports/{id}/resolve")
-    public ApiResponse<?> resolve(
-            Authentication a, @PathVariable String id, @RequestParam boolean effective) {
-        var x = reports.findById(id).orElseThrow();
-        x.setStatus(effective ? ReportStatus.EFFECTIVE : ReportStatus.DISMISSED);
-        x.setReviewerId(a.getName());
-        x.setReviewedAt(java.time.LocalDateTime.now());
-        return ApiResponse.ok(reports.save(x));
-    }
-
+    /** 举报相关接口见 {@link AdminGovernanceController}，此处仅保留数量汇总。 */
     @GetMapping("/summary")
     public ApiResponse<?> summary() {
         return ApiResponse.ok(
@@ -62,6 +48,9 @@ public class AdminController {
                         "listedItems",
                         items.findByStatusOrderByCreatedAtDesc(ItemStatus.LISTED).size(),
                         "pendingReports",
-                        reports.findByStatusOrderByCreatedAtDesc(ReportStatus.PENDING).size()));
+                        reports.countByStatus(ReportStatus.PENDING)
+                                + reports.countByStatus(ReportStatus.VERIFYING),
+                        "appealingReports",
+                        reports.countByStatus(ReportStatus.APPEALING)));
     }
 }

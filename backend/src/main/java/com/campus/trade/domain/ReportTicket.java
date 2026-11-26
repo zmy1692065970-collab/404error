@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.*;
 
+/** SMRP-01 举报单。举报人身份只在内部核实界面出现，对外通知不得携带。 */
 @Entity
 @Table(name = "report_ticket")
 @Getter
@@ -18,6 +19,11 @@ public class ReportTicket {
     private String reporterId;
     private String reportedUserId;
     private String reportedItemId;
+
+    @Enumerated(EnumType.STRING)
+    private ReportTarget targetType;
+
+    @Column(length = 32)
     private String reportType;
 
     @Column(nullable = false, columnDefinition = "TEXT")
@@ -26,7 +32,47 @@ public class ReportTicket {
     @Enumerated(EnumType.STRING)
     private ReportStatus status = ReportStatus.PENDING;
 
+    /** 历史字段：新流程在决定处置时写入本次操作的管理员。 */
     private String reviewerId;
+
     private LocalDateTime reviewedAt;
     private LocalDateTime createdAt = LocalDateTime.now();
+
+    /** 领取核实的人与时间（审核员或管理员）。 */
+    private String claimedBy;
+
+    private LocalDateTime claimedAt;
+
+    private String resolvedBy;
+    private LocalDateTime resolvedAt;
+
+    /** DISMISSED / SANCTIONED。 */
+    @Column(length = 32)
+    private String resolution;
+
+    @Column(length = 1000)
+    private String resolutionReason;
+
+    /** 证据不足时要求补充的截止时间；逾期按 ST-28 驳回。 */
+    private LocalDateTime evidenceDeadline;
+
+    /** 审核员的建议：DISMISS 或 SANCTION，须由管理员决定。 */
+    @Column(length = 32)
+    private String suggestion;
+
+    private Integer suggestedLevel;
+
+    @Column(length = 32)
+    private String suggestedType;
+
+    @Column(length = 500)
+    private String suggestedBasis;
+
+    @Column(length = 1000)
+    private String suggestedReason;
+
+    private String suggestedBy;
+    private LocalDateTime suggestedAt;
+
+    @Version private long version;
 }

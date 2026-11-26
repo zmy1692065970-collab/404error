@@ -2,6 +2,7 @@
 backend/target/
 frontend/node_modules/
 frontend/dist/
+frontend/.tmp/
 *.log
 
 # Local deployment credentials

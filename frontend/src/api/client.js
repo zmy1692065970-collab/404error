@@ -68,6 +68,15 @@ const categoryMap = {
   其他: 'cat-other',
 }
 
+function query(params) {
+  const search = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') search.append(key, value)
+  })
+  const text = search.toString()
+  return text ? `?${text}` : ''
+}
+
 export const api = {
   request,
   async login(body) {
@@ -149,6 +158,49 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ approved, rejectReason }),
     })
+  },
+
+  // 举报与治理：举报人身份只在治理工作台内部可见，学生端只返回本人摘要。
+  async uploadReportEvidence(file) {
+    const form = new FormData()
+    form.append('file', file)
+    return request('/reports/evidence', { method: 'POST', body: form })
+  },
+  createReport: (body) => request('/reports', { method: 'POST', body: JSON.stringify(body) }),
+  myReports: () => request('/reports/mine'),
+  myReport: (id) => request(`/reports/${id}`),
+  appealReport: (reportId, reason) =>
+    request(`/reports/${reportId}/appeal`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  supplementReport: (reportId, evidence) =>
+    request(`/reports/${reportId}/evidence`, { method: 'POST', body: JSON.stringify({ evidence }) }),
+  mySanctions: () => request('/me/sanctions'),
+  myAppeals: () => request('/me/appeals'),
+
+  adminReports: (params = {}) => request(`/admin/reports${query(params)}`),
+  adminReport: (id) => request(`/admin/reports/${id}`),
+  adminReportEvidence: (id) => request(`/admin/reports/${id}/evidence`),
+  claimReport: (id) => request(`/admin/reports/${id}/claim`, { method: 'POST' }),
+  requestReportEvidence: (id) =>
+    request(`/admin/reports/${id}/request-evidence`, { method: 'POST' }),
+  suggestReport: (id, body) =>
+    request(`/admin/reports/${id}/suggestion`, { method: 'POST', body: JSON.stringify(body) }),
+  dismissReport: (id, reason) =>
+    request(`/admin/reports/${id}/dismiss`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  sanctionReport: (id, body) =>
+    request(`/admin/reports/${id}/sanction`, { method: 'POST', body: JSON.stringify(body) }),
+  adminSanctions: (params = {}) => request(`/admin/sanctions${query(params)}`),
+  adminAppeals: (params = {}) => request(`/admin/appeals${query(params)}`),
+  reviewAppeal: (id, body) =>
+    request(`/admin/appeals/${id}/review`, { method: 'POST', body: JSON.stringify(body) }),
+  governanceStats: () => request('/admin/statistics'),
+  async exportGovernanceCsv() {
+    // 统计导出只含汇总数字，需要令牌但返回 CSV，不能走 JSON 解析。
+    const token = localStorage.getItem(tokenKey)
+    const response = await fetch(`${API_BASE}/admin/statistics.csv`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (!response.ok) throw new Error('导出失败，请确认当前账号具备管理权限')
+    return response.blob()
   },
 }
 

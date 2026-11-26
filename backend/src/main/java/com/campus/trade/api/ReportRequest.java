@@ -1,10 +1,8 @@
 package com.campus.trade.api;
 
-import jakarta.validation.constraints.*;
+import java.util.List;
 
+/** FR-09-01：举报对象、类型、事实描述与证据截图均必填。 */
 public record ReportRequest(
-    String reportedUserId,
-    String reportedItemId,
-    @NotBlank String reportType,
-    @NotBlank String description
-) {}
+        String targetType, String targetId, String reportType, String description,
+        List<String> evidence) {}

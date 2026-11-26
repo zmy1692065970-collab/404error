@@ -95,7 +95,7 @@ public class AuthService {
                 users.findByStudentIndex(fields.index(r.studentId()))
                         .orElseThrow(() -> auth("学号或密码错误"));
         if (!encoder.matches(r.password(), u.getPasswordHash())) throw auth("学号或密码错误");
-        if (u.getAccountStatus() == AccountStatus.BANNED) throw forbidden("账号已封禁");
+        // 封禁账号仍可登录：只保留本人处置查询与申诉入口（架构 12.1），业务权限由 JwtFilter 收回。
         return Map.of("token", jwt.token(u), "user", profile(u));
     }
 }

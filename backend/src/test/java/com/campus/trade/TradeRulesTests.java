@@ -298,16 +298,27 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
     void duplicateReportWithin24HoursIsRejected() throws Exception {
         Session reporter = register("20269001");
         Session target = register("20269002");
+        users.save(users.findById(reporter.userId()).orElseThrow().markDemoVerified());
         Item item = listedItem(target.userId());
+        String evidence = "ev-" + System.nanoTime();
+        db.update(
+                "INSERT INTO report_evidence (id, uploader_id, object_key, created_at) VALUES (?,?,?,now())",
+                evidence,
+                reporter.userId(),
+                reporter.userId() + "/" + evidence + ".png");
         String body =
                 mapper.writeValueAsString(
                         Map.of(
-                                "reportedItemId",
+                                "targetType",
+                                "ITEM",
+                                "targetId",
                                 item.getId(),
                                 "reportType",
-                                "虚假描述",
+                                "FRAUD",
                                 "description",
-                                "商品描述与实际不符"));
+                                "商品描述与实际严重不符，疑似诈骗，请求平台核实处理。",
+                                "evidence",
+                                java.util.List.of(evidence)));
 
         mvc.perform(
                         post("/api/reports")
