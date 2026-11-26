@@ -50,6 +50,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
+        <!--
+            S5 通知模块（仅新增依赖，不改动任何既有依赖）：
+            spring-boot-starter-aop 提供 AspectJ 织入能力，用于在不修改 S1~S4 业务类源码的前提下，
+            在商品/订单状态改变的事务提交后旁路采集“通知事件”（见 com.campus.trade.notify.NotificationEventTap）。
+            版本由 spring-boot-starter-parent（3.3.5）统一管理，本地离线仓库已有 aspectjweaver 1.9.22.1。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
 
         <!-- JWT 签发与校验：JwtService 使用 Jwts.builder()/parser().verifyWith()，即 0.12.x API -->
         <dependency>

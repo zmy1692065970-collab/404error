@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, tokenKey } from './api/client'
 import { categories, demoAudit, demoItems, demoMessages, demoOrders } from './data/demo'
+// S5：通知中心视图（独立组件，页面内容全部来自真实接口）
+import NotificationCenter from './views/NotificationCenter.vue'
 
 const page = ref('home')
 const query = ref('')
@@ -32,6 +34,7 @@ const pageMeta = computed(() => ({
     publish: ['发布闲置', '让物品继续流转，让校园更有温度'],
     messages: ['消息中心', '和同校同学放心沟通'],
     orders: ['我的订单', '每一次交接，都值得被认真记录'],
+    notifications: ['通知中心', '交易与审核进展，都会在这里留一条记录'],
     profile: ['个人中心', '管理资料、认证与交易记录'],
     admin: ['审核工作台', '守护每一件在校园里流转的好物']
 }[page.value] || ['拾光校园', '让闲置找到下一位主人']))
@@ -284,6 +287,7 @@ onMounted(loadRemote)
                     <button :class="{ active: page === 'home' || page === 'detail' }" @click="navigate('home')">逛一逛</button>
                     <button :class="{ active: page === 'publish' }" @click="navigate('publish')">发布闲置</button>
                     <button :class="{ active: page === 'orders' }" @click="navigate('orders')">我的订单</button>
+                    <button :class="{ active: page === 'notifications' }" @click="navigate('notifications')">通知</button>
                 </nav>
                 <div class="top-actions">
                     <button class="icon-button" title="消息" @click="navigate('messages')"><el-icon><Bell /></el-icon><i v-if="unreadCount" class="unread-badge">{{ unreadCount }}</i></button>
@@ -309,6 +313,11 @@ onMounted(loadRemote)
             <template v-else-if="page === 'favorites'"><div v-if="favoriteItems.length" class="item-grid favorites-grid"><article v-for="item in favoriteItems" :key="item.id" class="item-card" @click="openItem(item)"><div class="item-image"><img :src="item.image" :alt="item.title" /><span class="condition">{{ item.condition }}</span><button class="heart liked" @click.stop="toggleFavorite(item)"><el-icon><StarFilled /></el-icon></button></div><div class="item-body"><div class="item-category">{{ item.category }} · {{ item.location }}</div><h3>{{ item.title }}</h3><div class="item-footer"><strong>¥{{ item.price.toLocaleString() }}</strong><del>¥{{ item.originalPrice.toLocaleString() }}</del></div></div></article></div><div v-else class="empty-state"><div class="empty-icon">♡</div><h3>还没有收藏商品</h3><p>遇到喜欢的商品，点一下星标就能在这里找到</p><el-button type="primary" @click="navigate('home')">去逛一逛</el-button></div></template>
 
             <template v-else-if="page === 'publish'"><section class="form-card publish-card"><div class="form-intro"><span class="eyebrow">SELL SOMETHING</span><h2>把闲置交给下一位同学</h2><p>真实描述、合理定价，能让你的商品更快找到新主人。</p><div class="publish-tips"><div><b>01</b><span>拍清晰的实物照片</span></div><div><b>02</b><span>写明新旧程度与瑕疵</span></div><div><b>03</b><span>约定校内安全交付点</span></div></div></div><el-form label-position="top" class="publish-form"><el-form-item label="商品名称"><el-input v-model="form.title" placeholder="例如：iPad Air 5 64G 紫色" size="large" maxlength="40" show-word-limit /></el-form-item><div class="form-row"><el-form-item label="分类"><el-select v-model="form.category" size="large"><el-option v-for="category in categories.slice(1)" :key="category" :label="category" :value="category" /></el-select></el-form-item><el-form-item label="成色"><el-select v-model="form.condition" size="large"><el-option label="全新" value="全新" /><el-option label="9成新" value="9成新" /><el-option label="8成新" value="8成新" /><el-option label="有明显使用痕迹" value="有明显使用痕迹" /></el-select></el-form-item></div><div class="form-row"><el-form-item label="转让价（元）"><el-input v-model="form.price" size="large" placeholder="0.00"><template #prefix>¥</template></el-input></el-form-item><el-form-item label="原价（元）"><el-input v-model="form.originalPrice" size="large" placeholder="选填"><template #prefix>¥</template></el-input></el-form-item></div><el-form-item label="交付地点"><el-input v-model="form.location" size="large" placeholder="例如：东校区图书馆一楼" /></el-form-item><el-form-item label="商品描述"><el-input v-model="form.description" type="textarea" :rows="5" maxlength="300" show-word-limit placeholder="描述使用时间、功能状态、配件和希望的交付方式…" /></el-form-item><div class="upload-placeholder"><el-icon><Picture /></el-icon><b>拖拽图片到这里，或点击上传</b><small>最多 6 张，第一张将作为封面（演示版暂使用示例图）</small></div><el-button type="primary" size="large" class="submit-wide" @click="submitPublish">提交审核</el-button></el-form></section></template>
+
+            <!-- S5：通知中心（真实接口；未登录/失败都有明确状态，不做演示数据回退） -->
+            <template v-else-if="page === 'notifications'">
+                <NotificationCenter />
+            </template>
 
             <template v-else-if="page === 'messages'">
                 <section class="split-card messages-card">
