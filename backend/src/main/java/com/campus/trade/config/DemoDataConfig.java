@@ -25,6 +25,7 @@ public class DemoDataConfig {
     ) {
         return args -> transaction.executeWithoutResult(status -> {
             if (users.count() > 0) {
+                ensureSecondAdmin(users, encoder);
                 return;
             }
             Category books = categories.findById("cat-textbook").orElseThrow();
@@ -78,7 +79,27 @@ public class DemoDataConfig {
             i.setDeliveryMethod(DeliveryMethod.IN_PERSON);
             i.setStatus(ItemStatus.LISTED);
             items.save(i);
+            ensureSecondAdmin(users, encoder);
         });
+    }
+
+    /**
+     * 演示环境保证存在第二位管理员：申诉复核要求复核人不得为原处置执行人， 只有一位管理员时无法走完改判流程。
+     */
+    private void ensureSecondAdmin(UserRepository users, PasswordEncoder encoder) {
+        if (users.findByStudentIndex("90000003").isPresent()) {
+            return;
+        }
+        saveVerified(users,
+            new UserAccount(
+                "90000003",
+                "复核管理员",
+                "复核员",
+                "学生处",
+                encoder.encode("admin123"),
+                Role.ADMIN
+            )
+        );
     }
     private UserAccount saveVerified(UserRepository users, UserAccount user) {
         user.markDemoVerified();
