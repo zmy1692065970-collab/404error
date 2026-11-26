@@ -261,7 +261,8 @@ public class ItemService {
         if (item.getStatus() != ItemStatus.LISTED
                 || orders.existsByItemIdAndStatusIn(
                         id,
-                        List.of(OrderStatus.PENDING_SELLER_CONFIRM, OrderStatus.PENDING_HANDOVER)))
+                        List.of(OrderStatus.PENDING_SELLER_CONFIRM, OrderStatus.PENDING_HANDOVER,
+                                OrderStatus.RETURNING, OrderStatus.DISPUTED)))
             throw BusinessError.conflict("当前商品状态或在途订单不允许下架");
         transition(item, ItemStatus.DELISTED, seller, null);
         return item;

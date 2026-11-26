@@ -10,8 +10,10 @@ import ConsultationInbox from './components/ConsultationInbox.vue'
 import OrderActions from './components/OrderActions.vue'
 import OrderAppointment from './components/OrderAppointment.vue'
 import NoticeInbox from './components/NoticeInbox.vue'
+import NotificationCenter from './views/NotificationCenter.vue'
 import ReportDialog from './components/ReportDialog.vue'
 import MyGovernance from './components/MyGovernance.vue'
+import DisputeWorkbench from './components/DisputeWorkbench.vue'
 import GovernanceWorkbench from './components/GovernanceWorkbench.vue'
 
 const page = ref('home')
@@ -60,6 +62,8 @@ const statusNames = {
 }
 const orderNames = {
   PENDING_SELLER_CONFIRM: '待卖家确认',
+  RETURNING: '退货中',
+  DISPUTED: '纠纷中',
   PENDING_HANDOVER: '待交付',
   COMPLETED: '已完成',
   CANCELLED: '已取消',
@@ -871,10 +875,12 @@ onMounted(async () => {
       />
       <template v-else-if="page === 'messages' && user">
         <div class="order-tabs">
-          <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">交易与审核通知</button>
+          <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">站内通知</button>
+          <button :class="{ active: messageTab === 'records' }" @click="messageTab = 'records'">交易与审核记录</button>
           <button :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
         </div>
-        <NoticeInbox v-if="messageTab === 'notices'" :key="user.id" />
+        <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'" />
+        <NoticeInbox v-else-if="messageTab === 'records'" :key="user.id" />
         <ConsultationInbox v-else :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
       </template>
       <template v-else-if="page === 'orders'">
@@ -971,6 +977,7 @@ onMounted(async () => {
               </el-table-column>
             </el-table>
           </div>
+          <DisputeWorkbench v-if="user.role === 'ADMIN'" />
           <GovernanceWorkbench :user="user" />
         </section>
       </template>
@@ -993,7 +1000,7 @@ onMounted(async () => {
       </div>
     </footer>
 
-    <ReportDialog v-model="showReport" :item="reportItem" />
+    <ReportDialog v-model="showReport" :item="reportItem" :user-id="user?.id" />
 
     <el-dialog v-model="showAuth" width="420px" class="auth-dialog" :show-close="false">
       <div class="auth-head">

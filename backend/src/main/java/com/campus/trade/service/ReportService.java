@@ -334,6 +334,14 @@ public class ReportService {
 
     private void applyEffects(ReportTicket ticket, Sanction sanction, String admin) {
         String reason = "举报处置：" + sanction.getType().label();
+        if (sanction.getType() == SanctionType.BAN) {
+            db.update(
+                    """
+                    UPDATE order_ticket SET manual_review = true
+                    WHERE seller_id = ? AND status IN ('PENDING_SELLER_CONFIRM', 'PENDING_HANDOVER', 'RETURNING', 'DISPUTED')
+                    """,
+                    sanction.getTargetUserId());
+        }
         if (sanction.getType() == SanctionType.ITEM_DELIST
                 && sanction.getTargetItemId() != null) {
             restoration.freezeItem(sanction.getTargetItemId(), admin, reason);
@@ -342,15 +350,6 @@ public class ReportService {
                 || sanction.getType() == SanctionType.BAN) {
             restoration.freezeSellerItems(sanction.getTargetUserId(), admin, reason);
             restoration.recalculateAccount(sanction.getTargetUserId(), admin, reason);
-        }
-        if (sanction.getType() == SanctionType.BAN) {
-            db.update(
-                    """
-                    UPDATE order_ticket SET remark = ?
-                    WHERE seller_id = ? AND status IN ('PENDING_SELLER_CONFIRM', 'PENDING_HANDOVER')
-                    """,
-                    "待人工处理：卖家账号已封禁",
-                    sanction.getTargetUserId());
         }
     }
 
@@ -581,47 +580,6 @@ public class ReportService {
                 ? appeals.findAll(org.springframework.data.domain.Sort.by(
                         org.springframework.data.domain.Sort.Direction.DESC, "createdAt"))
                 : appeals.findByStatusOrderByCreatedAtDesc(parsed);
-    }
-
-    public Map<String, Object> statistics() {
-        Map<String, Object> reportCounts = new LinkedHashMap<>();
-        reportCounts.put("total", reports.count());
-        for (ReportStatus status : ReportStatus.values())
-            reportCounts.put(status.name(), reports.countByStatus(status));
-
-        Map<String, Object> sanctionCounts = new LinkedHashMap<>();
-        sanctionCounts.put("total", sanctions.count());
-        for (SanctionType type : SanctionType.values())
-            sanctionCounts.put(type.name(), sanctions.countByType(type));
-        for (SanctionStatus status : SanctionStatus.values())
-            sanctionCounts.put("status_" + status.name(), sanctions.countByStatus(status));
-
-        Map<String, Object> appealCounts = new LinkedHashMap<>();
-        appealCounts.put("total", appeals.count());
-        for (AppealStatus status : AppealStatus.values())
-            appealCounts.put(status.name(), appeals.countByStatus(status));
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("reports", reportCounts);
-        result.put("sanctions", sanctionCounts);
-        result.put("appeals", appealCounts);
-        return result;
-    }
-
-    public String statisticsCsv() {
-        Map<String, Object> stats = statistics();
-        StringBuilder csv = new StringBuilder("指标,数值\n");
-        appendCsv(csv, "举报", stats.get("reports"));
-        appendCsv(csv, "处置", stats.get("sanctions"));
-        appendCsv(csv, "申诉", stats.get("appeals"));
-        return csv.toString();
-    }
-
-    @SuppressWarnings("unchecked")
-    private void appendCsv(StringBuilder csv, String prefix, Object values) {
-        for (Map.Entry<String, Object> entry : ((Map<String, Object>) values).entrySet())
-            csv.append(prefix).append('-').append(entry.getKey()).append(',')
-                    .append(entry.getValue()).append('\n');
     }
 
     // ---------------------------------------------------------------- 定时扫描

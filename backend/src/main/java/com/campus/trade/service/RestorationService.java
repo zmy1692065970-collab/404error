@@ -23,7 +23,8 @@ public class RestorationService {
     public record Outcome(String status, String branch, String detail) {}
 
     private static final List<OrderStatus> ACTIVE_ORDERS =
-            List.of(OrderStatus.PENDING_SELLER_CONFIRM, OrderStatus.PENDING_HANDOVER);
+            List.of(OrderStatus.PENDING_SELLER_CONFIRM, OrderStatus.PENDING_HANDOVER,
+                    OrderStatus.RETURNING, OrderStatus.DISPUTED);
     private static final EnumSet<ItemStatus> ACTIVE_LISTING =
             EnumSet.of(ItemStatus.LISTED, ItemStatus.RESERVED);
 
@@ -84,9 +85,23 @@ public class RestorationService {
         if (item.getStatus() != ItemStatus.FROZEN)
             return new Outcome(item.getStatus().name(), "UNCHANGED", "商品当前不是冻结状态");
 
+        return evaluate(item, sanctionId, actor, trigger);
+    }
+
+    @Transactional
+    public Outcome releaseReservation(String itemId, String actor, String trigger) {
+        Item item = items.findByIdForUpdate(itemId).orElseThrow();
+        if (item.getStatus() != ItemStatus.RESERVED && item.getStatus() != ItemStatus.FROZEN)
+            throw BusinessError.conflict("商品已不在预订或冻结状态");
+        return evaluate(item, null, actor, trigger);
+    }
+
+    private Outcome evaluate(Item item, String sanctionId, String actor, String trigger) {
+        String itemId = item.getId();
         String reason = trigger == null ? "恢复判定" : trigger;
         // ② 账号或商品上仍有其他未到期的生效处置：继续冻结。
         if (sanctions.existsActiveAffecting(itemId, item.getSellerId(), SanctionStatus.ACTIVE)) {
+            move(item, ItemStatus.FROZEN, actor, reason);
             log(itemId, sanctionId, actor, "KEPT_FROZEN", reason + "：仍有其他未到期处置");
             return new Outcome(ItemStatus.FROZEN.name(), "KEPT_FROZEN", "仍有其他未到期处置");
         }
@@ -99,6 +114,7 @@ public class RestorationService {
         // ③ 其他上架条件不成立时继续冻结。
         String blocker = listingBlocker(item);
         if (blocker != null) {
+            move(item, ItemStatus.FROZEN, actor, reason);
             log(itemId, sanctionId, actor, "KEPT_FROZEN", reason + "：" + blocker);
             return new Outcome(ItemStatus.FROZEN.name(), "KEPT_FROZEN", blocker);
         }
@@ -137,10 +153,14 @@ public class RestorationService {
         if (!banned && !restricted && current != AccountStatus.BANNED
                 && current != AccountStatus.RESTRICTED) return;
         account.setAccountStatus(target);
+        if (current == AccountStatus.BANNED && !banned) {
+            db.update("UPDATE order_ticket SET manual_review=false WHERE seller_id=? AND manual_review=true", userId);
+        }
         history.record("ACCOUNT", userId, current.name(), target.name(), actor, trigger);
     }
 
     private String listingBlocker(Item item) {
+        if (item.getReturnHoldOrderId() != null) return "等待卖家确认实物已退回";
         UserAccount seller = users.findById(item.getSellerId()).orElse(null);
         if (seller == null) return "卖家账号不存在";
         if (seller.getAccountStatus() != AccountStatus.ACTIVE) return "卖家账号未恢复正常";
@@ -153,11 +173,12 @@ public class RestorationService {
             return "商品分类已停用";
         long active =
                 items.countBySellerIdAndStatusIn(item.getSellerId(), ACTIVE_LISTING);
-        if (active >= activeLimit) return "卖家在售与预订数量已达上限";
+        if (active - (ACTIVE_LISTING.contains(item.getStatus()) ? 1 : 0) >= activeLimit) return "卖家在售与预订数量已达上限";
         return null;
     }
 
     private void move(Item item, ItemStatus next, String actor, String reason) {
+        if (item.getStatus() == next) return;
         history.record("ITEM", item.getId(), item.getStatus().name(), next.name(), actor, reason);
         item.setStatus(next);
         if (next == ItemStatus.LISTED) item.setListedAt(LocalDateTime.now());

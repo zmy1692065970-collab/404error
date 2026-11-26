@@ -166,7 +166,7 @@ export const api = {
     form.append('file', file)
     return request('/reports/evidence', { method: 'POST', body: form })
   },
-  createReport: (body) => request('/reports', { method: 'POST', body: JSON.stringify(body) }),
+  createReport: (userId, body) => api.orderCommand(userId, '/reports', body),
   myReports: () => request('/reports/mine'),
   myReport: (id) => request(`/reports/${id}`),
   appealReport: (reportId, reason) =>
@@ -186,17 +186,16 @@ export const api = {
     request(`/admin/reports/${id}/suggestion`, { method: 'POST', body: JSON.stringify(body) }),
   dismissReport: (id, reason) =>
     request(`/admin/reports/${id}/dismiss`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  sanctionReport: (id, body) =>
-    request(`/admin/reports/${id}/sanction`, { method: 'POST', body: JSON.stringify(body) }),
+  sanctionReport: (userId, id, body) => api.orderCommand(userId, '/admin/reports/' + id + '/sanction', body),
   adminSanctions: (params = {}) => request(`/admin/sanctions${query(params)}`),
   adminAppeals: (params = {}) => request(`/admin/appeals${query(params)}`),
   reviewAppeal: (id, body) =>
     request(`/admin/appeals/${id}/review`, { method: 'POST', body: JSON.stringify(body) }),
-  governanceStats: () => request('/admin/statistics'),
-  async exportGovernanceCsv() {
+  governanceStats: (params = {}) => request('/admin/statistics' + query(params)),
+  async exportGovernanceCsv(params = {}) {
     // 统计导出只含汇总数字，需要令牌但返回 CSV，不能走 JSON 解析。
     const token = localStorage.getItem(tokenKey)
-    const response = await fetch(`${API_BASE}/admin/statistics.csv`, {
+    const response = await fetch(`${API_BASE}/admin/statistics.csv${query(params)}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
     if (!response.ok) throw new Error('导出失败，请确认当前账号具备管理权限')

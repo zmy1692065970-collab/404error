@@ -2,6 +2,7 @@ package com.campus.trade.api;
 
 import com.campus.trade.service.ReportEvidenceStore;
 import com.campus.trade.service.ReportService;
+import com.campus.trade.service.OrderRequests;
 
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -14,16 +15,21 @@ import java.util.Map;
 @RequestMapping("/api/reports")
 public class ReportController {
     private final ReportService reports;
+    private final OrderRequests requests;
     private final ReportEvidenceStore evidence;
 
-    public ReportController(ReportService reports, ReportEvidenceStore evidence) {
+    public ReportController(OrderRequests requests, ReportService reports, ReportEvidenceStore evidence) {
         this.reports = reports;
+        this.requests = requests;
         this.evidence = evidence;
     }
 
     @PostMapping
-    public ApiResponse<?> create(Authentication actor, @RequestBody ReportRequest request) {
-        return ApiResponse.ok(reports.create(actor.getName(), request));
+    public ApiResponse<?> create(Authentication actor,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key,
+            @RequestBody ReportRequest request) {
+        return ApiResponse.ok(requests.run(actor.getName(), key, "REPORT_CREATE", request,
+                () -> reports.create(actor.getName(), request)));
     }
 
     @GetMapping("/mine")

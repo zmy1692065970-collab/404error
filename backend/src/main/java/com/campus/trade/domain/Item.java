@@ -17,6 +17,8 @@ public class Item {
 
     @Id private String id = UUID.randomUUID().toString();
 
+    @com.fasterxml.jackson.annotation.JsonIgnore private String returnHoldOrderId;
+
     @Column(nullable = false)
     private String sellerId;
 

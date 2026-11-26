@@ -27,7 +27,7 @@ public interface SanctionRepository
             """
             select count(s) > 0 from Sanction s
             where s.status = :status
-              and (s.targetItemId = :itemId or s.targetUserId = :userId)
+              and (s.targetItemId = :itemId or (s.targetItemId is null and s.targetUserId = :userId))
             """)
     boolean existsActiveAffecting(
             @Param("itemId") String itemId,

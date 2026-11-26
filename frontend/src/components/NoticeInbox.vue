@@ -14,6 +14,8 @@ const names = {
   PENDING: '审核中',
   VERIFYING: '审核中',
   PENDING_SELLER_CONFIRM: '待卖家确认',
+  RETURNING: '退货中',
+  DISPUTED: '纠纷中',
   PENDING_HANDOVER: '待交付',
   COMPLETED: '交易完成',
   CANCELLED: '订单已取消',

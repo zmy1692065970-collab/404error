@@ -1,7 +1,7 @@
 package com.campus.trade.notify;
 
 /**
- * 一条待投递的通知事件草稿。由事件采集方（事务后置旁路或状态扫描补偿）构造，
+ * 一条待投递的通知事件草稿。由事件采集方（业务状态变更事务或状态扫描补偿）构造，
  * 交给 {@link OutboxWriter} 去重落库，再由 {@link OutboxRelayJob} 投递成站内信。
  *
  * @param dedupeKey      去重键（全表唯一），格式约定为 {@code 事件类型:业务对象id:接收人id}

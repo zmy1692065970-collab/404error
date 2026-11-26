@@ -322,6 +322,7 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
 
         mvc.perform(
                         post("/api/reports")
+                                .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                                 .header("Authorization", "Bearer " + reporter.token())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(body))
@@ -329,6 +330,7 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
 
         mvc.perform(
                         post("/api/reports")
+                                .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                                 .header("Authorization", "Bearer " + reporter.token())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(body))

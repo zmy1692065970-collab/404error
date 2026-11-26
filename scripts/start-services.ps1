@@ -41,8 +41,14 @@ if (!(Test-Path (Join-Path $pgData 'PG_VERSION'))) {
 }
 & "$pgBin/pg_ctl.exe" -D $pgData status *> $null
 if ($LASTEXITCODE -ne 0) {
-    & "$pgBin/pg_ctl.exe" -D $pgData -l (Join-Path $DataRoot 'postgres.log') -o '-h 127.0.0.1 -p 55433' -w start
-    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL failed to start. See postgres.log.' }
+    # Wait for pg_ctl itself. The database server outlives this PowerShell session.
+    $pgLog = Join-Path $DataRoot 'postgres.log'
+    $pgStart = Start-Process "$pgBin/pg_ctl.exe" -WindowStyle Hidden -PassThru -ArgumentList @(
+        '-D', ('"' + $pgData + '"'), '-l', ('"' + $pgLog + '"'),
+        '-o', '"-h 127.0.0.1 -p 55433"', '-w', 'start'
+    ) -RedirectStandardOutput (Join-Path $DataRoot 'pg_ctl.stdout.log') -RedirectStandardError (Join-Path $DataRoot 'pg_ctl.stderr.log')
+    $pgStart.WaitForExit()
+    if ($pgStart.ExitCode -ne 0) { throw 'PostgreSQL failed to start. See postgres.log and pg_ctl.stderr.log.' }
 }
 function Test-CampusMinio {
     try { return (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "$env:MINIO_ENDPOINT/minio/health/ready").StatusCode -eq 200 } catch { return $false }

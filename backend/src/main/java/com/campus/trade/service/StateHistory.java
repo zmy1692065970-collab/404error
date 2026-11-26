@@ -1,5 +1,7 @@
 package com.campus.trade.service;
 
+import com.campus.trade.notify.TransitionNotices;
+
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -10,9 +12,11 @@ import java.util.Locale;
 @Service
 public class StateHistory {
     private final JdbcTemplate db;
+    private final TransitionNotices notices;
 
-    public StateHistory(JdbcTemplate db) {
+    public StateHistory(JdbcTemplate db, TransitionNotices notices) {
         this.db = db;
+        this.notices = notices;
     }
 
     /** 使用调用者事务。业务状态未提交时，审核记录和收件箱也不能提前可见。 */
@@ -36,6 +40,7 @@ VALUES (?, ?, ?, ?, ?, ?)
                 newState,
                 actorId == null ? "SYSTEM" : actorId,
                 reason);
+        notices.record(type, entityId, newState);
         if ("ITEM".equals(type)
                 && "PENDING_REVIEW".equals(oldState)
                 && ("LISTED".equals(newState) || "REJECTED".equals(newState))) {

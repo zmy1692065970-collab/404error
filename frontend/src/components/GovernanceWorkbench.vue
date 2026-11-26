@@ -23,6 +23,40 @@ const sanctionFilters = reactive({ status: '', type: '' })
 const appeals = ref([])
 const appealStatus = ref('PENDING')
 const stats = ref(null)
+const statsDates = ref([])
+const statsCategory = ref('')
+const categories = ref([])
+const statsParams = computed(() => ({ from: statsDates.value?.[0], to: statsDates.value?.[1], categoryId: statsCategory.value }))
+const metricLabels = {
+  total: '合计', disputed: '期间进入纠纷', claimed: '期间受理次数', reversed: '期间改判', reviewed: '本人审核量', newListings: '期间首次上架', created: '期间创建', completed: '期间完成', cancelled: '期间取消',
+  registered: '期间注册', verified: '当前已认证', ACTIVE: '正常', BANNED: '封禁', RESTRICTED: '限权', UNVERIFIED: '未认证', VERIFYING: '认证中',
+  DRAFT: '草稿', PENDING_REVIEW: '待审核', REJECTED: '已驳回', LISTED: '当前在架', RESERVED: '已预订', SOLD: '已售', DELISTED: '已下架', FROZEN: '已冻结',
+  PENDING_SELLER_CONFIRM: '待卖家确认', PENDING_HANDOVER: '待交付', COMPLETED: '已完成', CANCELLED: '已取消',
+  RETURNING: '退货中', DISPUTED: '纠纷中',
+}
+const groups = [
+  ['review', '本人商品审核', '按审核时间计数。'],
+  ['items', '商品', '首次审核通过记入期间上架量，历史导入商品使用上架时间。状态为当前库存。'],
+  ['orders', '订单', '期间创建、完成、取消与纠纷分别按各自发生时间统计。其余状态为当前订单存量。'],
+  ['users', '学生账号', '注册按期间统计。认证与账号状态为当前数量，覆盖所有分类。'],
+  ['reports', '举报', '受理次数按领取日期统计；其余按提交日期筛选，显示当前处理状态。'],
+  ['sanctions', '处置', '按执行日期筛选，分别按处置类型与当前状态计数。'],
+  ['appeals', '申诉', '期间改判按复核日期统计；其余按提交日期筛选，显示当前复核结果。'],
+]
+function metricLabel(group, key) {
+  if (group === 'reports') return statusNames[key] || metricLabels[key] || key
+  if (group === 'appeals') return appealNames[key] || metricLabels[key] || key
+  if (group === 'sanctions') return sanctionNames[key] || sanctionStatusNames[key.replace('status_', '')] || metricLabels[key] || key
+  return metricLabels[key] || key
+}
+function selectPeriod(days) {
+  const today = new Date()
+  const start = new Date(today)
+  start.setDate(start.getDate() - days + 1)
+  const localDay = d => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')
+  statsDates.value = [localDay(start), localDay(today)]
+  loadStats()
+}
 
 const dismissDialog = ref(false)
 const dismissForm = reactive({ reason: '' })
@@ -121,15 +155,21 @@ async function loadAppeals() {
   }
 }
 
+let statsRequest = 0
 async function loadStats() {
+  const revision = ++statsRequest
+  stats.value = null
   loading.value = true
   error.value = ''
   try {
-    stats.value = await api.governanceStats()
+    const [data, options] = await Promise.all([api.governanceStats(statsParams.value), categories.value.length ? categories.value : api.categories()])
+    if (revision !== statsRequest) return
+    stats.value = data
+    categories.value = options
   } catch (exception) {
-    error.value = exception.message
+    if (revision === statsRequest) error.value = exception.message
   } finally {
-    loading.value = false
+    if (revision === statsRequest) loading.value = false
   }
 }
 
@@ -269,7 +309,7 @@ async function submitSanction() {
       confirm: sanctionForm.confirm,
     }
     if (sanctionForm.endsAt) body.endsAt = sanctionForm.endsAt.length === 16 ? `${sanctionForm.endsAt}:00` : sanctionForm.endsAt
-    await api.sanctionReport(currentRow.value.id, body)
+    await api.sanctionReport(props.user.id, currentRow.value.id, body)
     ElMessage.success('处置已执行，被处置人可在 7 日内申诉')
     sanctionDialog.value = false
     await loadQueue()
@@ -309,11 +349,11 @@ async function submitReview() {
 
 async function downloadCsv() {
   try {
-    const blob = await api.exportGovernanceCsv()
+    const blob = await api.exportGovernanceCsv(statsParams.value)
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `治理统计-${day(new Date().toISOString())}.csv`
+    link.download = `平台统计-${day(new Date().toISOString())}.csv`
     link.click()
     URL.revokeObjectURL(url)
   } catch (exception) {
@@ -468,34 +508,26 @@ onMounted(loadQueue)
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="统计导出" name="stats">
-        <template v-if="stats">
-          <h3 class="governance-subtitle">举报（共 {{ stats.reports.total }} 件）</h3>
-          <div class="stat-grid">
-            <div v-for="(value, key) in stats.reports" :key="key" class="stat-card">
-              <span class="muted">{{ statusNames[key] || key }}</span>
-              <b>{{ value }}</b>
-            </div>
-          </div>
-          <h3 class="governance-subtitle">处置（共 {{ stats.sanctions.total }} 笔）</h3>
-          <div class="stat-grid">
-            <div v-for="(value, key) in stats.sanctions" :key="key" class="stat-card">
-              <span class="muted">{{ sanctionNames[key] || sanctionStatusNames[key.replace('status_', '')] || key }}</span>
-              <b>{{ value }}</b>
-            </div>
-          </div>
-          <h3 class="governance-subtitle">申诉（共 {{ stats.appeals.total }} 笔）</h3>
-          <div class="stat-grid">
-            <div v-for="(value, key) in stats.appeals" :key="key" class="stat-card">
-              <span class="muted">{{ appealNames[key] || key }}</span>
-              <b>{{ value }}</b>
-            </div>
-          </div>
-        </template>
+      <el-tab-pane label="统计看板" name="stats">
         <div class="toolbar">
-          <el-button type="primary" @click="downloadCsv">导出统计 CSV</el-button>
-          <span class="muted">导出内容仅包含汇总数字，不含举报人信息与证据。</span>
+          <el-date-picker v-model="statsDates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="loadStats" />
+          <el-button v-for="[days, title] in [[1,'今天'],[7,'近七天'],[30,'近三十天']]" :key="days" @click="selectPeriod(days)">{{ title }}</el-button>
+          <el-select v-model="statsCategory" clearable placeholder="全部分类" style="width:150px" @change="loadStats">
+            <el-option v-for="c in categories" :key="c.id" :value="c.id" :label="c.name" />
+          </el-select>
+          <el-button v-if="isAdmin" :disabled="!stats" @click="downloadCsv">导出统计 CSV</el-button>
         </div>
+        <template v-if="stats">
+          <section v-for="[key, title, note] in groups.filter(g => stats[g[0]])" :key="key">
+            <h3 class="governance-subtitle">{{ title }}</h3>
+            <p class="muted">{{ note }}</p>
+            <div class="stat-grid">
+              <div v-for="(value, metric) in stats[key]" :key="metric" class="stat-card">
+                <span class="muted">{{ metricLabel(key, metric) }}</span><b>{{ value }}</b>
+              </div>
+            </div>
+          </section>
+        </template>
       </el-tab-pane>
     </el-tabs>
 

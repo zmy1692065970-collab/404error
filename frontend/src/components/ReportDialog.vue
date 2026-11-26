@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../api/client'
 
-const props = defineProps({ modelValue: Boolean, item: Object })
+const props = defineProps({ modelValue: Boolean, item: Object, userId: String })
 const emit = defineEmits(['update:modelValue', 'submitted'])
 
 const visible = computed({
@@ -21,6 +21,7 @@ const reportTypes = [
 
 const form = reactive({ reportType: '', description: '' })
 const files = ref([])
+const uploadedEvidence = new WeakMap()
 const submitting = ref(false)
 
 watch(
@@ -46,6 +47,7 @@ function remove(index) {
 }
 
 async function submit() {
+  if (submitting.value) return
   if (!form.reportType) return ElMessage.warning('请选择举报类型')
   const description = form.description.trim()
   if (description.length < 10) return ElMessage.warning('请填写至少 10 字的事实描述')
@@ -54,10 +56,12 @@ async function submit() {
   try {
     const evidence = []
     for (const file of files.value) {
-      const uploaded = await api.uploadReportEvidence(file)
-      evidence.push(uploaded.id)
+      if (!uploadedEvidence.has(file)) {
+        uploadedEvidence.set(file, (await api.uploadReportEvidence(file)).id)
+      }
+      evidence.push(uploadedEvidence.get(file))
     }
-    await api.createReport({
+    await api.createReport(props.userId, {
       targetType: 'ITEM',
       targetId: props.item.id,
       reportType: form.reportType,

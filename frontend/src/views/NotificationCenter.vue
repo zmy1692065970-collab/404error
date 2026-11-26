@@ -11,6 +11,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { notificationApi } from '../api/notifications'
 
+const props = defineProps({ admin: Boolean })
 const loading = ref(false)
 const error = ref('')
 const items = ref([])
@@ -222,7 +223,7 @@ async function switchQueueStatus(status)
 onMounted(async () =>
 {
     await loadMine()
-    await loadAdmin()
+    if (props.admin) await loadAdmin()
 })
 </script>
 

@@ -1,4 +1,4 @@
-# 拾光校园 · S1 校园二手交易平台
+# 拾光校园 · 校园二手交易平台
 
 Vue 3 前端通过 Spring Boot REST API 操作商品、身份认证与审核。运行时使用 PostgreSQL 保存业务记录、Flyway 升级表结构、MinIO 保存私有图片。应用在启动时用 Hibernate 校验实体和表是否匹配。
 
@@ -95,9 +95,15 @@ docker compose logs app
 - 数据库用条件更新和唯一索引保护同一商品的有效订单。Flyway V6 创建请求回执、交付凭证与访问记录，V7 为 PostgreSQL 建立部分唯一索引。原有订单按原状态保留，有成交留痕的历史订单按该时间计算评价期限。
 - 在独立测试库设置 `S3_STRESS=true`，可随 Maven 测试运行 20 轮、每轮 5 个买家的并发下单验收。另设 `RUN_MINIO_TEST=true` 可验证实际凭证上传、授权读取及 15 分钟签名。
 
+买卖双方可以在「我的订单」发起、同意协商终止。已交付的订单，买家在确认收货前可申请退货。卖家拒绝后，管理员在「治理工作台」的「交易纠纷」查看工单并裁定成交或撤销。需要收回实物的商品，须由卖家确认退回并通过上架条件检查，才会重新出现于首页。Flyway V10 保存售后与裁决记录。
+
 ## S4 举报、处置与申诉
 
 已认证学生可在商品详情点击「举报商品」，选择虚假信息、违禁物品、诈骗、骚扰或侵权，填写事实描述并上传 1 至 3 张证据截图。同一举报人对同一对象 24 小时内重复提交会被拒绝（BR-12）。被举报人会收到知情通知，通知与所有对外展示都不含举报人身份，举报时间只精确到日。
+
+提交举报和执行处置都需要 `Idempotency-Key`。同一用户在 24 小时内重试相同请求会收到首次响应，重复点击只生成一张举报单或处置单。同键修改内容返回 409，缺少键返回 400。
+
+管理员从「治理工作台 → 统计看板」按日期、分类查看商品、订单、治理和学生账号数据，可导出 CSV。上架、成交和取消按事件发生时间统计，库存和账号状态反映当前值。审核员只能查看本人审核量。Flyway V11 保存统计导出记录。
 
 治理流程按 SMRP-01 落地：
 
@@ -111,6 +117,38 @@ docker compose logs app
 
 封禁账号仍可登录查看本人处置并发起申诉（其余业务权限由 JWT 过滤器收回）。举报证据只有审核员与管理员可查看，每次查看写入 `report_evidence_view` 审计；按架构 11.6「证据仅供审核员查看、禁止导出」，本迭代不提供证据导出，仅提供不含个人信息的汇总统计 CSV。FR-09-11 的诈骗纠纷工单在需求中标注 AS-04 待确认，暂未实现。
 
+## S5 通知与本地验收
+
+登录后点击顶部铃铛，进入「站内通知」查看订单和审核的消息。历史交易与审核记录、买卖双方的商品咨询各有独立入口。Flyway V9 在后端启动时创建通知、待投递事件及定时任务记录三张表。
+
+为端到端测试启动一个使用独立 PostgreSQL 数据库和 MinIO 测试桶的 demo 实例。在项目根目录执行以下命令，把端口改成该实例的实际端口。脚本会注册测试账号，用预置的演示买家及卖家完成一笔真实交易，并校验通知投递与已读状态。测试结果写入 `evidence/s5/smoke`。
+
+~~~powershell
+.\scripts\s5-smoke.ps1 -BaseUrl http://127.0.0.1:8081
+~~~
+
+### Windows 单机备份与恢复
+
+本机启动脚本把 PostgreSQL 16 集群放在 `postgres`，MinIO 单盘对象与桶元数据放在 `objects`，登录、身份加密及存储凭据保存在 `settings.json`。请在维护窗口先停止该实例的应用和 MinIO，并用 `pg_ctl -D <该实例的 postgres 目录> -m fast -w stop` 正常关闭数据库。保持三者停机至备份完成。在 PowerShell 中执行下例，先创建备份和恢复目录的父目录。
+
+~~~powershell
+$data = Join-Path $env:LOCALAPPDATA 'campus-trade-demo'
+$archive = 'D:\Campus Backups\snapshot-001'
+$restore = 'D:\Campus Recovery\demo-001'
+.\scripts\s5-store-snapshot.ps1 -Mode Backup -DataRoot $data -BackupRoot $archive -ServicesStopped
+.\scripts\s5-store-snapshot.ps1 -Mode Restore -BackupRoot $archive -DataRoot $restore
+~~~
+
+每次选择尚不存在的新目录。恢复脚本先核验数据库、对象归档和配置各自的 SHA-256，再解包到临时目录，全部成功后才发布目标目录。备份含明文密钥，脚本将目录权限限定为运行账户。离机存放时使用加密介质。恢复主机使用兼容的 Windows PostgreSQL 16 与相同版本的 MinIO；保留原实例通过环境另行配置的外部认证等参数。恢复标准本机配置后，确认原端口空闲，在同一 PowerShell 会话中用 `. .\scripts\start-services.ps1 -DataRoot $restore` 启动数据服务并加载恢复的配置，再启动应用 JAR。上述命令适用于本仓库的本地单盘部署。
+
+### 独立部署演练
+
+运行 `.\scripts\s5-clean-deploy.ps1` 会构建前后端，在新建的临时目录及回环端口初始化独立演示实例。端到端交易完成后，脚本另建一笔仍占用商品的订单、一条有效处置及一封未读通知，停服备份，再从新目录启动恢复的实例。它会逐字段对照原业务记录，并通过签名链接重新读取商品图与举报证据，核对实际文件的 SHA-256。输出中的 `business-records.json.verified.json` 含两次读取结果。已有 JAR 时可单独复演存储与业务验收。
+
+~~~powershell
+.\scripts\s5-clean-deploy.ps1 -Jar '.\backend\target\campus-trade-0.1.0.jar' -SkipFrontend
+~~~
+
 ## 回归验证
 
 ~~~powershell
@@ -121,6 +159,8 @@ pnpm build
 ~~~
 
 默认 JUnit 使用 H2，运行公共迁移及 H2 对应的唯一约束。要在 PostgreSQL 上跑回归，请使用独立的空测试库，通过 SPRING_DATASOURCE_URL、SPRING_DATASOURCE_USERNAME、SPRING_DATASOURCE_PASSWORD 指向该库。启用真实对象存储测试时设置 RUN_MINIO_TEST=true，并提供 MinIO 连接变量。
+
+要复验接单与超时取消的竞争、同一卖家接近上架上限时的并发审核，在独立 PostgreSQL 测试库设置 `PG_CONCURRENCY=true`；另设 `S3_STRESS=true` 开启多人抢单。两组新增测试各运行 20 轮，每轮 5 个独立数据库连接，原始数据保存到 `backend/target/concurrency`。仓库内 `evidence/concurrency` 的 TSV 列依次为开始时间（UTC）、轮次、操作、PostgreSQL 连接进程编号和结果。
 
 本次 S1 在 PostgreSQL 16.6 和本机 MinIO 上完成了 24 项后端测试。另用独立数据库从注册开始，依次完成学生认证、修改资料、保存草稿、上传实物图、驳回、修改并重审上架。停止并重新启动 Java 进程后，用同一账号确认商品编号、价格、图片内容、驳回原因、审核结果和通知已读状态均保留。
 

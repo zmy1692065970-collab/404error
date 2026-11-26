@@ -30,6 +30,8 @@ import javax.imageio.ImageIO;
 @ActiveProfiles("demo")
 class ItemLifecycleTests {
     @Autowired ItemService service;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
+    @Autowired com.campus.trade.notify.StateChangeScannerJob scanner;
     @Autowired UserRepository users;
     @Autowired ItemRepository items;
     @Autowired ItemImageRepository images;
@@ -82,6 +84,27 @@ class ItemLifecycleTests {
     }
 
     @Test
+    void cannotApproveAnItemIfItsNotificationCannotBePersisted() throws Exception {
+        String id = pending();
+        // 仅阻止本商品的通过通知，模拟数据库拒写，其他商品和后台任务照常运行。
+        db.execute("ALTER TABLE event_outbox ADD CONSTRAINT qa_refuse_approval CHECK "
+                + "(aggregate_id <> '" + id + "' OR event_type <> 'ITEM_APPROVED')");
+        try {
+            assertThrows(RuntimeException.class,
+                    () -> service.audit(id, auditor, new AuditRequest(true, null)));
+            assertEquals(ItemStatus.PENDING_REVIEW, items.findById(id).orElseThrow().getStatus());
+            assertEquals(0, db.queryForObject("SELECT count(*) FROM state_transition_log "
+                    + "WHERE entity_id=? AND next_state='LISTED'", Integer.class, id));
+        } finally {
+            db.execute("ALTER TABLE event_outbox DROP CONSTRAINT qa_refuse_approval");
+        }
+        service.audit(id, auditor, new AuditRequest(true, null));
+        scanner.scanOnce();
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM event_outbox "
+                + "WHERE aggregate_id=? AND event_type='ITEM_APPROVED'", Integer.class, id));
+    }
+
+    @Test
     void reviewRejectionResubmissionAndListing() throws Exception {
         String id = pending();
         assertThrows(
@@ -108,6 +131,14 @@ class ItemLifecycleTests {
         service.claim(id, auditor);
         service.audit(id, auditor, new AuditRequest(true, null));
         assertEquals(ItemStatus.PENDING_REVIEW, service.edit(id, seller, form("9.90")).getStatus());
+        scanner.scanOnce();
+        assertEquals(4, db.queryForObject("""
+                SELECT count(*) FROM event_outbox WHERE aggregate_id=? AND event_type='ITEM_SUBMITTED'
+                """, Integer.class, id));
+        for (String code : List.of("SMI-01-ST-02", "SMI-01-ST-05", "SMI-01-ST-07", "SMI-01-ST-10")) {
+            assertEquals(1, db.queryForObject("SELECT count(*) FROM event_outbox WHERE aggregate_id=? AND transition_code=?",
+                    Integer.class, id, code), code);
+        }
     }
 
     @Test
@@ -183,6 +214,37 @@ class ItemLifecycleTests {
         assertThrows(BusinessError.class, () -> service.edit(id, seller, form("2.00")));
         assertEquals(new BigDecimal("1.00"), items.findById(id).orElseThrow().getPrice());
     }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "PG_CONCURRENCY", matches = "(?i)true")
+    void fiveConnectionsApproveOnlyOneOfFiveItemsNearTheLimitForTwentyRounds() throws Exception {
+        for (int i = 0; i < 19; i++) {
+            Item item = service.create(seller, form("2.00"));
+            item.setStatus(i == 0 ? ItemStatus.RESERVED : ItemStatus.LISTED);
+            items.save(item);
+        }
+        for (int round = 1; round <= 20; round++) {
+            List<PostgresRace.Attempt> attempts = new ArrayList<>();
+            List<String> candidates = new ArrayList<>();
+            for (int i = 0; i < 5; i++) {
+                String id = pending();
+                candidates.add(id);
+                attempts.add(new PostgresRace.Attempt("approve", () -> {
+                    service.audit(id, auditor, new AuditRequest(true, null));
+                    return "listed";
+                }));
+            }
+            var results = PostgresRace.run("listing-cap", round, attempts, db, transactions);
+            assertEquals(1, results.stream().filter(r -> "listed".equals(r.outcome())).count());
+            assertEquals(4, results.stream().filter(r -> "RULE_VIOLATION".equals(r.outcome())).count());
+            var approved = items.findAllById(candidates).stream().filter(i -> i.getStatus() == ItemStatus.LISTED).toList();
+            assertEquals(1, approved.size());
+            assertEquals(20, items.countBySellerIdAndStatusIn(seller, List.of(ItemStatus.LISTED, ItemStatus.RESERVED)));
+            service.offShelf(approved.get(0).getId(), seller);
+        }
+    }
+
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
 
     @Test
     void competingApprovalsShareSellerLimitIncludingReservations() throws Exception {

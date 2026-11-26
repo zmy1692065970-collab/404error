@@ -1,6 +1,9 @@
 package com.campus.trade.api;
 
 import com.campus.trade.service.ReportService;
+import com.campus.trade.service.OrderRequests;
+import com.campus.trade.service.PlatformStatistics;
+import java.time.LocalDate;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.MediaType;
@@ -20,9 +23,13 @@ import java.time.LocalDateTime;
 @PreAuthorize("hasAnyRole('ADMIN','AUDITOR')")
 public class AdminGovernanceController {
     private final ReportService reports;
+    private final OrderRequests requests;
+    private final PlatformStatistics statistics;
 
-    public AdminGovernanceController(ReportService reports) {
+    public AdminGovernanceController(OrderRequests requests, ReportService reports, PlatformStatistics statistics) {
         this.reports = reports;
+        this.requests = requests;
+        this.statistics = statistics;
     }
 
     @GetMapping("/reports")
@@ -76,8 +83,11 @@ public class AdminGovernanceController {
     @PostMapping("/reports/{id}/sanction")
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<?> sanction(
-            Authentication actor, @PathVariable String id, @RequestBody SanctionRequest request) {
-        return ApiResponse.ok(reports.decide(id, actor.getName(), request));
+            Authentication actor, @PathVariable String id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key,
+            @RequestBody SanctionRequest request) {
+        return ApiResponse.ok(requests.run(actor.getName(), key, "REPORT_SANCTION:" + id, request,
+                () -> reports.decide(id, actor.getName(), request)));
     }
 
     @GetMapping("/sanctions")
@@ -100,14 +110,21 @@ public class AdminGovernanceController {
         return ApiResponse.ok(reports.reviewAppeal(id, actor.getName(), request));
     }
 
-    @GetMapping("/statistics")
-    public ApiResponse<?> statistics() {
-        return ApiResponse.ok(reports.statistics());
+    private boolean admin(Authentication actor) {
+        return actor.getAuthorities().stream().anyMatch(role -> role.getAuthority().equals("ROLE_ADMIN"));
     }
 
-    /** 只导出汇总统计，不导出任何举报证据或举报人资料。 */
+    @GetMapping("/statistics")
+    public ApiResponse<?> statistics(Authentication actor, @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to, @RequestParam(required = false) String categoryId) {
+        return ApiResponse.ok(statistics.query(new PlatformStatistics.Range(from, to, categoryId), actor.getName(), admin(actor)));
+    }
+
     @GetMapping(value = "/statistics.csv", produces = "text/csv;charset=UTF-8")
-    public byte[] statisticsCsv() {
-        return ("\uFEFF" + reports.statisticsCsv()).getBytes(StandardCharsets.UTF_8);
+    @PreAuthorize("hasRole('ADMIN')")
+    public byte[] statisticsCsv(Authentication actor, @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to, @RequestParam(required = false) String categoryId) {
+        var range = new PlatformStatistics.Range(from, to, categoryId);
+        return ("\uFEFF" + statistics.export(range, actor.getName())).getBytes(StandardCharsets.UTF_8);
     }
 }

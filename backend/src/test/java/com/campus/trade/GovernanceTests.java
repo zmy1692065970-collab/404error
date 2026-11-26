@@ -133,6 +133,7 @@ class GovernanceTests {
         String response =
                 mvc.perform(
                                 post("/api/reports")
+                                        .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                                         .header("Authorization", reporter.header())
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(body))
@@ -159,6 +160,7 @@ class GovernanceTests {
                                 "evidence", java.util.List.of(evidenceRow(reporter.userId()))));
         mvc.perform(
                         post("/api/reports")
+                                .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                                 .header("Authorization", reporter.header())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(body))
@@ -171,6 +173,7 @@ class GovernanceTests {
 
         mvc.perform(
                         post("/api/reports")
+                                .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                                 .header("Authorization", verified.header())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -262,6 +265,7 @@ class GovernanceTests {
 
         mvc.perform(
                         post("/api/admin/reports/" + reportId + "/sanction")
+                                .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                                 .header("Authorization", auditor.header())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -288,6 +292,7 @@ class GovernanceTests {
         // 封禁需二次确认
         mvc.perform(
                         post("/api/admin/reports/" + reportId + "/sanction")
+                                .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                                 .header("Authorization", admin.header())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -296,6 +301,7 @@ class GovernanceTests {
 
         mvc.perform(
                         post("/api/admin/reports/" + reportId + "/sanction")
+                                .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                                 .header("Authorization", admin.header())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -303,6 +309,12 @@ class GovernanceTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("SANCTIONED"));
         assertEquals("FROZEN", items.findById(item.getId()).orElseThrow().getStatus().name());
+        for (String event : java.util.List.of("REPORT_SUBMITTED", "REPORT_SANCTIONED")) {
+            var messages = db.queryForList("SELECT content FROM event_outbox WHERE aggregate_id=? AND recipient_id=? AND event_type=?",
+                    String.class, reportId, seller.userId(), event);
+            assertEquals(1, messages.size(), event);
+            assertFalse(messages.get(0).contains(reporter.userId()));
+        }
         assertEquals("BANNED", accountStatus(seller.userId()));
 
         // 封禁后仍可登录并申诉；同一处置只能申诉一次
@@ -348,6 +360,83 @@ class GovernanceTests {
                         Integer.class,
                         item.getId());
         assertTrue(logs != null && logs >= 1);
+    }
+
+    private org.springframework.test.web.servlet.MvcResult command(String path, Session actor, String key, String body) throws Exception {
+        var request = post(path).header("Authorization", actor.header()).contentType(MediaType.APPLICATION_JSON).content(body);
+        if (key != null) request.header("Idempotency-Key", key);
+        return mvc.perform(request).andReturn();
+    }
+
+    @Test
+    void governanceCommandsReplayOriginalReceiptsAcrossConcurrentRequestsAndStateChanges() throws Exception {
+        Session seller = verifiedStudent("20269851"), reporter = verifiedStudent("20269852"), admin = admin();
+        Item item = listedItem(seller.userId());
+        String body = mapper.writeValueAsString(Map.of("targetType", "ITEM", "targetId", item.getId(), "reportType", "FRAUD",
+                "description", "商品实际与描述严重不一致，请协助核实。", "evidence", java.util.List.of(evidenceRow(reporter.userId()))));
+        String path = "/api/reports";
+        for (String invalid : new String[]{null, "has space", "x".repeat(129)})
+            assertEquals(400, command(path, reporter, invalid, body).getResponse().getStatus());
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        String first;
+        try {
+            var start = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.Callable<String> submit = () -> {
+                start.await();
+                var response = command(path, reporter, "retry-submit", body).getResponse();
+                assertEquals(200, response.getStatus());
+                return response.getContentAsString();
+            };
+            var a = pool.submit(submit);
+            var b = pool.submit(submit);
+            start.countDown();
+            first = a.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(first, b.get(15, java.util.concurrent.TimeUnit.SECONDS));
+        } finally { pool.shutdownNow(); }
+        String id = mapper.readTree(first).path("data").path("id").asText();
+        mvc.perform(post("/api/admin/reports/" + id + "/claim").header("Authorization", admin.header())).andExpect(status().isOk());
+        assertEquals(first, command(path, reporter, "retry-submit", body).getResponse().getContentAsString());
+        assertEquals(409, command(path, reporter, "retry-submit", body.replace("FRAUD", "HARASSMENT")).getResponse().getStatus());
+        String decision = mapper.writeValueAsString(Map.of("type", "WARNING", "basisItems", "BR-13", "reason", "核实举报材料后执行警告处置"));
+        String route = "/api/admin/reports/" + id + "/sanction";
+        assertEquals(400, command(route, admin, null, decision).getResponse().getStatus());
+        var decided = command(route, admin, "retry-sanction", decision).getResponse();
+        assertEquals(200, decided.getStatus());
+        db.update("UPDATE report_ticket SET status='EFFECTIVE' WHERE id=?", id);
+        var replay = command(route, admin, "retry-sanction", decision).getResponse();
+        assertEquals(200, replay.getStatus());
+        assertEquals(decided.getContentAsString(), replay.getContentAsString());
+        assertEquals(409, command(route, admin, "retry-sanction", decision.replace("BR-13", "BR-14")).getResponse().getStatus());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM sanction WHERE report_id=?", Integer.class, id));
+        db.update("UPDATE order_request SET expires_at=? WHERE actor_id=? AND request_key='retry-submit'", java.time.LocalDateTime.now().minusMinutes(1), reporter.userId());
+        assertEquals(400, command(path, reporter, "retry-submit", body).getResponse().getStatus());
+    }
+
+    @Test
+    void reportUsesEventDatesCurrentInventoryAndCategoryAndLimitsAuditorView() throws Exception {
+        Session seller = verifiedStudent("20378001"), admin = admin(), auditor = auditor();
+        Item item = listedItem(seller.userId());
+        String category = "stats-test-category";
+        db.update("INSERT INTO category(id,name,sort_order,active) VALUES(?,?,99,true)", category, "统计测试分类");
+        db.update("UPDATE item SET category_id=?, created_at=TIMESTAMP '2022-05-01 12:00:00', listed_at=TIMESTAMP '2022-05-02 00:00:00' WHERE id=?", category, item.getId());
+        db.update("INSERT INTO order_ticket(id,item_id,status,created_at,completed_at,paid_offline) VALUES('stats-completed',?,'COMPLETED',TIMESTAMP '2022-05-01 23:59:59',TIMESTAMP '2022-05-02 22:00:00',true)", item.getId());
+        db.update("INSERT INTO order_ticket(id,item_id,status,created_at,cancelled_at,paid_offline) VALUES('stats-cancelled',?,'CANCELLED',TIMESTAMP '2022-05-01 00:00:00',TIMESTAMP '2022-05-03 00:00:00',false)", item.getId());
+        String query = "?from=2022-05-02&to=2022-05-02&categoryId=" + category;
+        String path = "/api/admin/statistics";
+        mvc.perform(get(path + query).header("Authorization", admin.header())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.LISTED").value(1)).andExpect(jsonPath("$.data.items.newListings").value(1))
+                .andExpect(jsonPath("$.data.orders.created").value(0)).andExpect(jsonPath("$.data.orders.completed").value(1))
+                .andExpect(jsonPath("$.data.orders.cancelled").value(0)).andExpect(jsonPath("$.data.orders.total").value(2))
+                .andExpect(jsonPath("$.data.users.verified").isNumber());
+        mvc.perform(get(path + query).header("Authorization", auditor.header())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review.reviewed").value(0)).andExpect(jsonPath("$.data.orders").doesNotExist())
+                .andExpect(jsonPath("$.data.reports").doesNotExist()).andExpect(jsonPath("$.data.users").doesNotExist());
+        String csv = mvc.perform(get(path + ".csv" + query).header("Authorization", admin.header())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(csv.contains("订单-completed,1"));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM statistics_export_audit WHERE actor_id=? AND category_id=?", Integer.class, admin.userId(), category));
+        mvc.perform(get(path + ".csv" + query).header("Authorization", auditor.header())).andExpect(status().isForbidden());
+        mvc.perform(get(path + "?from=2022-05-03&to=2022-05-02").header("Authorization", admin.header())).andExpect(status().isBadRequest());
     }
 
     @Test

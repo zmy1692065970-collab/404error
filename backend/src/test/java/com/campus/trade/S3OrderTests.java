@@ -36,6 +36,7 @@ class S3OrderTests {
     @Autowired ItemRepository items;
     @Autowired JdbcTemplate db;
     @Autowired OrderService orderService;
+    @Autowired com.campus.trade.notify.StateChangeScannerJob scanner;
 
     private record Actor(String id, String token, String studentId) {}
 
@@ -119,6 +120,142 @@ class S3OrderTests {
             pool.shutdownNow();
         }
     }
+
+    private String acceptedOrder(Actor seller, Actor buyer, String item) {
+        String id = success(request(buyer, POST, "", key(), orderBody(item))).required("id").asText();
+        success(request(seller, PUT, "/" + id + "/accept", null, null));
+        return id;
+    }
+
+    private void delivered(String id) {
+        db.update("INSERT INTO handover_record(id,order_id,seller_recorded,buyer_confirmed) VALUES (?,?,true,false)", key(), id);
+    }
+
+    @Test
+    void negotiatedTerminationNeedsBothPartiesAndReleasesOnlyAfterConsent() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer"), other = actor("Other");
+        String item = listed(seller), id = acceptedOrder(seller,buyer,item), path = "/" + id;
+        var reason = Map.of("reason", "行程改变");
+        assertEquals(409, request(buyer,POST,path+"/returns",null,reason).getStatusCode().value());
+        success(request(buyer, POST, path+"/termination",null,reason));
+        assertEquals(ItemStatus.RESERVED, items.findById(item).orElseThrow().getStatus());
+        for (Actor actor : List.of(buyer, other))
+            assertEquals(403,request(actor, POST,path+"/termination/agree",null,null).getStatusCode().value());
+        success(request(seller,POST,path+"/termination/agree",null,null));
+        assertEquals(ItemStatus.LISTED,items.findById(item).orElseThrow().getStatus());
+    }
+
+    @Test
+    void returnRejectionOpensDisputeAndOnlyAdministratorCanFinishTrade() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer"), other = actor("Other");
+        String item = listed(seller), id = acceptedOrder(seller,buyer,item), path = "/" + id;
+        delivered(id);
+        var reason = Map.of("reason","实物与描述不符");
+        success(request(buyer,POST,path+"/returns",null,reason));
+        assertEquals(409, request(buyer,POST,path+"/complete",key(),null).getStatusCode().value());
+        success(request(seller,POST,path+"/returns/refuse",null,Map.of("reason","交付时核验正常")));
+        assertEquals(403,request(other,GET,path+"/returns",null,null).getStatusCode().value());
+        assertEquals(ItemStatus.RESERVED,items.findById(item).orElseThrow().getStatus());
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(other.token());
+        var decision = Map.of("decision","UPHOLD","reason","复核交付记录");
+        String adminPath = "/api/admin/disputes/" + id + "/decision";
+        assertEquals(403,http.exchange(adminPath,POST,new HttpEntity<>(decision,headers),JsonNode.class).getStatusCode().value());
+        UserAccount admin = users.findById(other.id()).orElseThrow();
+        admin.setRole(Role.ADMIN);
+        users.save(admin);
+        headers.setBearerAuth(jwt.token(admin));
+        success(http.exchange(adminPath,POST,new HttpEntity<>(decision,headers),JsonNode.class));
+        assertEquals(409,http.exchange(adminPath,POST,new HttpEntity<>(decision,headers),JsonNode.class).getStatusCode().value());
+        assertEquals(ItemStatus.SOLD,items.findById(item).orElseThrow().getStatus());
+        assertEquals(1,count("SELECT COUNT(*) FROM handover_record WHERE order_id=? AND buyer_confirmed=false",id));
+        assertEquals("UPHOLD",success(request(buyer,GET,path+"/returns",null,null)).get(0).required("decision").asText());
+    }
+
+    @Test
+    void confirmedPhysicalReturnIsNeededBeforeRelisting() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer");
+        String item = listed(seller), id = acceptedOrder(seller,buyer,item), path = "/"+id;
+        delivered(id);
+        var reason = Map.of("reason","退货");
+        success(request(buyer,POST,path+"/returns",null,reason));
+        success(request(seller,POST,path+"/returns/accept",null,reason));
+        assertEquals(ItemStatus.FROZEN,items.findById(item).orElseThrow().getStatus());
+        assertEquals(403,request(buyer,POST,path+"/returns/receive",null,null).getStatusCode().value());
+        success(request(seller,POST,path+"/returns/receive",null,null));
+        assertEquals(ItemStatus.LISTED,items.findById(item).orElseThrow().getStatus());
+    }
+
+    @Test
+    void revokingDisputePreservesFreezeAfterPhysicalReturnWithActiveSanction() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer"), staff = actor("Staff");
+        String item = listed(seller), id = acceptedOrder(seller,buyer,item), path = "/"+id;
+        delivered(id);
+        var reason = Map.of("reason", "商品不符");
+        success(request(buyer,POST,path+"/returns",null,reason));
+        success(request(seller,POST,path+"/returns/refuse",null,reason));
+        String report = key();
+        db.update("INSERT INTO report_ticket(id,description) VALUES (?,?)",report,"复核中");
+        db.update("""
+                INSERT INTO sanction(id,report_id,target_user_id,target_item_id,level,type,basis_items,
+                    executor_id,executed_at,starts_at,status) VALUES (?,?,?,?,1,'ITEM_DELIST','违规',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'ACTIVE')
+                """,key(),report,seller.id(),item,staff.id());
+        db.update("UPDATE item SET status='FROZEN' WHERE id=?",item);
+        UserAccount admin = users.findById(staff.id()).orElseThrow();
+        admin.setRole(Role.ADMIN);
+        users.save(admin);
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(jwt.token(admin));
+        success(http.exchange("/api/admin/disputes/"+id+"/decision",POST,
+                new HttpEntity<>(Map.of("decision","REVOKE","reason","复核证据后撤销"),headers),JsonNode.class));
+        success(request(seller,POST,path+"/returns/receive",null,null));
+        assertEquals(ItemStatus.FROZEN,items.findById(item).orElseThrow().getStatus());
+        assertEquals("REVOKE",success(request(buyer,GET,path+"/returns",null,null)).get(0).required("decision").asText());
+    }
+
+    @Test
+    void returnRacingWithCompletionHasOneOutcome() throws Exception {
+        Actor seller = actor("Seller"), buyer = actor("Buyer");
+        String item = listed(seller), id = acceptedOrder(seller,buyer,item), path = "/" + id;
+        delivered(id);
+        List<Integer> results = race(List.of(
+                () -> request(buyer, POST,path+"/returns",null,Map.of("reason","退货")).getStatusCode().value(),
+                () -> request(buyer, POST,path+"/complete",key(),null).getStatusCode().value()));
+        assertTrue(results.containsAll(List.of(200,409)));
+        assertEquals(results.get(0) == 200 ? 1 : 0, count("SELECT COUNT(*) FROM return_request WHERE order_id=?",id));
+        assertEquals(results.get(0) == 200 ? ItemStatus.RESERVED : ItemStatus.SOLD, items.findById(item).orElseThrow().getStatus());
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "PG_CONCURRENCY", matches = "(?i)true")
+    void postgresFiveConnectionsRaceAcceptanceAndExpiryForTwentyRounds() throws Exception {
+        Actor seller = actor("RaceSeller"), buyer = actor("RaceBuyer");
+        for (int round = 1; round <= 20; round++) {
+            String item = listed(seller);
+            String id = success(request(buyer, POST, "", key(), orderBody(item))).required("id").asText();
+            db.update("UPDATE order_ticket SET created_at=? WHERE id=?", LocalDateTime.now().minusHours(25), id);
+            List<PostgresRace.Attempt> attempts = new ArrayList<>();
+            for (int i = 0; i < 5; i++) {
+                if (i % 2 == 0) attempts.add(new PostgresRace.Attempt("accept", () -> {
+                    orderService.sellerConfirm(seller.id(), id);
+                    return "accepted";
+                }));
+                else attempts.add(new PostgresRace.Attempt("expire", () ->
+                        orderService.cancelIfExpired(id, LocalDateTime.now()) ? "expired" : "skipped"));
+            }
+            var results = PostgresRace.run("expiry-accept", round, attempts, db, transactions);
+            long accepted = results.stream().filter(r -> "accepted".equals(r.outcome())).count();
+            long expired = results.stream().filter(r -> "expired".equals(r.outcome())).count();
+            assertEquals(1, accepted + expired, "round " + round);
+            assertTrue(results.stream().allMatch(r -> java.util.Set.of("accepted", "expired", "skipped", "STATE_CONFLICT").contains(r.outcome())));
+            assertEquals(accepted == 1 ? "PENDING_HANDOVER" : "CANCELLED", db.queryForObject(
+                    "SELECT status FROM order_ticket WHERE id=?", String.class, id));
+            assertEquals(accepted == 1 ? ItemStatus.RESERVED : ItemStatus.LISTED, items.findById(item).orElseThrow().getStatus());
+            assertEquals(1, count("SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ORDER' AND entity_id=? AND previous_state='PENDING_SELLER_CONFIRM'", id));
+        }
+    }
+
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
 
     @Test
     void racingExpiryAndSellerAcceptanceAgreeOnOrderAndStock() throws Exception {
@@ -219,6 +356,10 @@ class S3OrderTests {
         assertEquals("CANCELLED", rejected.required("status").asText());
         assertEquals("Schedule changed", rejected.required("cancelReason").asText());
         assertEquals(ItemStatus.LISTED, items.findById(item).orElseThrow().getStatus());
+        scanner.scanOnce();
+        assertEquals(1, count("SELECT count(*) FROM event_outbox WHERE aggregate_id=? AND event_type='ORDER_CANCELLED'", order));
+        assertEquals(1, count("SELECT count(*) FROM event_outbox WHERE aggregate_id=? AND recipient_id=? AND transition_code='SMO-01-ST-17'",
+                order, winner == 0 ? first.id() : second.id()));
         String replacement =
                 success(request(nextBuyer, POST, "", key(), body)).required("id").asText();
         assertNotEquals(order, replacement);
@@ -228,6 +369,9 @@ class S3OrderTests {
                         "SELECT COUNT(*) FROM order_ticket WHERE item_id=? AND"
                                 + " status='PENDING_SELLER_CONFIRM'",
                         item));
+        success(request(seller, PUT, "/" + replacement + "/accept", key(), null));
+        assertEquals(1, count("SELECT count(*) FROM event_outbox WHERE aggregate_id=? AND recipient_id=? AND transition_code='SMO-01-ST-15'",
+                replacement, nextBuyer.id()));
     }
 
     @Test

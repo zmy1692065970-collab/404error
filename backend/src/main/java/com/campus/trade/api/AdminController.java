@@ -40,6 +40,7 @@ public class AdminController {
 
     /** 举报相关接口见 {@link AdminGovernanceController}，此处仅保留数量汇总。 */
     @GetMapping("/summary")
+    @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<?> summary() {
         return ApiResponse.ok(
                 Map.of(

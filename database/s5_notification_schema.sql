@@ -2,11 +2,8 @@
 -- S5 通知与任务留痕建表脚本（event_outbox / notification / scheduled_task_log）
 --
 -- 说明：
---   1. 本分支的 demo（H2 内存库）由 JPA 自动建表（ddl-auto=create-drop），不需要执行本脚本；
---   2. MySQL / PostgreSQL 部署、以及 S1 的 Flyway 接入，使用下面第 1、2 节的 DDL；
---   3. 字段名与 JPA 实体（OutboxEvent / Notification / TaskRunLog）的默认驼峰转下划线映射一致；
---   4. 本分支不占用 Flyway 版本号：S1 落地后把本文件内容纳入
---      db/migration/{postgresql,h2}/V{n}__s5_notification_outbox.sql 即可。
+--   当前应用启动时由 Flyway 执行 db/migration/common/V9__notification_outbox.sql。
+--   下列 DDL 保留作历史参考。日常开发和验收通过 Flyway 升级。
 -- ============================================================================
 
 -- ---------------------------------------------------------------------------
@@ -69,7 +66,7 @@ CREATE TABLE IF NOT EXISTS scheduled_task_log (
 CREATE INDEX IF NOT EXISTS idx_scheduled_task_started ON scheduled_task_log (started_at);
 
 -- ---------------------------------------------------------------------------
--- 2. MySQL（现有 scripts/start-mysql.ps1 的 mysql profile 使用）
+-- 2. MySQL（历史参考）
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS event_outbox (

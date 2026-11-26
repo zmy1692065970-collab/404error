@@ -1,260 +1,162 @@
-﻿# S5 干净环境部署 + 全链路验收（TC-部署-01 / AT-12）：
-#   1) 清空构建产物与本地数据目录（模拟“无容器、无数据卷的干净状态”）；
-#   2) 构建后端（默认跑全部测试）与前端（有 node_modules 时）；
-#   3) 用 demo profile + H2 文件库启动后端，等待 /api/health/ready；
-#   4) 跑 scripts/s5-smoke.ps1 全链路冒烟；
-#   5) 停止应用，做一次备份 → 恢复到干净目录 → 比对关键表行数；
-#   6) 汇总写入 evidence/s5/deploy/，失败以非零退出码结束。
-#
-# 用法：
-#   .\scripts\s5-clean-deploy.ps1                     # 全流程（含 mvn test）
-#   .\scripts\s5-clean-deploy.ps1 -SkipTests          # 跳过测试，只验证启动与冒烟
-#   .\scripts\s5-clean-deploy.ps1 -Port 8081 -KeepRunning
+# Windows single-node deployment and cold recovery rehearsal, using new disposable directories.
 [CmdletBinding()]
 param(
-    [int]$Port = 8080,
+    [int]$Port = 0,
     [switch]$SkipTests,
     [switch]$SkipFrontend,
-    [switch]$KeepRunning,
-    [int]$StartupTimeoutSeconds = 120
+    [string]$Jar,
+    [int]$StartupTimeoutSeconds = 120,
+    [string]$ToolRoot = (Join-Path $env:LOCALAPPDATA 'campus-trade-tools'),
+    [string]$WorkRoot = (Join-Path $env:TEMP ('campus recovery ' + [guid]::NewGuid().ToString('N')))
 )
-
 $ErrorActionPreference = 'Stop'
-
-$repoRoot = Split-Path -Parent $PSScriptRoot
-$backendRoot = Join-Path $repoRoot 'backend'
-$frontendRoot = Join-Path $repoRoot 'frontend'
-$dataDir = Join-Path $backendRoot 'data\s5'
-$restoreDir = Join-Path $backendRoot 'data\s5-restored'
-$evidenceDir = Join-Path (Join-Path $repoRoot 'evidence') 's5\deploy'
-$backupDir = Join-Path (Join-Path $repoRoot 'evidence') 's5\backup'
-New-Item -ItemType Directory -Force -Path $evidenceDir, $backupDir | Out-Null
-
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$deployLog = Join-Path $evidenceDir "deploy-$stamp.log"
-$script:failures = 0
-
-function Write-Step
-{
-    param([string]$Text)
-    $line = "$(Get-Date -Format 'HH:mm:ss') $Text"
-    Write-Host $line
-    Add-Content -LiteralPath $deployLog -Value $line -Encoding UTF8
-}
-
-function Assert-True
-{
-    param([bool]$Condition, [string]$Name, [string]$Detail)
-    if ($Condition)
-    {
-        Write-Step "[PASS] $Name $Detail"
-    }
-    else
-    {
-        $script:failures++
-        Write-Step "[FAIL] $Name $Detail"
-    }
-}
-
-Write-Step "S5 clean deploy starting (port=$Port, skipTests=$SkipTests, skipFrontend=$SkipFrontend)"
-
-# ---------- 1. 清理：从干净状态开始 ----------
-Write-Step '--- 1) clean workspace state ---'
-foreach ($path in @((Join-Path $backendRoot 'target'), (Join-Path $frontendRoot 'dist'), $dataDir, $restoreDir))
-{
-    if (Test-Path -LiteralPath $path)
-    {
-        Remove-Item -LiteralPath $path -Recurse -Force
-        Write-Step "removed $path"
-    }
-}
-Assert-True (-not (Test-Path -LiteralPath (Join-Path $backendRoot 'target'))) 'clean.target-removed' 'target directory removed'
-
-# ---------- 2. 后端构建（含测试） ----------
-# 注意：离线仓库里没有 maven-clean-plugin，因此这里不调用 clean；第 1 步已经手工删除 target/，
-# 效果与 clean 等价。联网环境也可以自行改成 `mvn clean package`。
-Write-Step '--- 2) build backend (mvn package) ---'
-Push-Location $backendRoot
-try
-{
-    if ($SkipTests)
-    {
-        $buildOut = & cmd /c "mvn -o package -DskipTests 2>&1"
-    }
-    else
-    {
-        $buildOut = & cmd /c "mvn -o package 2>&1"
-    }
-    $buildExit = $LASTEXITCODE
-    $buildOut | Add-Content -LiteralPath (Join-Path $evidenceDir "mvn-build-$stamp.log") -Encoding UTF8
-}
-finally
-{
-    Pop-Location
-}
-$testsLine = @($buildOut | Where-Object { $_ -match 'Tests run:.*Failures' } | Select-Object -Last 1)
-Write-Step ("build exit=$buildExit; " + ($testsLine -join ' '))
-Assert-True ($buildExit -eq 0) 'build.backend' "mvn package exit=$buildExit"
-$jar = Join-Path $backendRoot 'target\campus-trade-0.1.0.jar'
-Assert-True (Test-Path -LiteralPath $jar) 'build.jar' $jar
-if ($buildExit -ne 0 -or -not (Test-Path -LiteralPath $jar))
-{
-    Write-Step 'backend build failed, aborting deployment rehearsal'
-    exit 1
-}
-
-# ---------- 3. 前端构建（有依赖时） ----------
-if (-not $SkipFrontend)
-{
-    Write-Step '--- 3) build frontend ---'
-    if (-not (Test-Path -LiteralPath (Join-Path $frontendRoot 'node_modules')))
-    {
-        Write-Step '[SKIP] frontend node_modules missing; run "pnpm install" in frontend/ first (offline install needs a local store)'
-    }
-    else
-    {
-        Push-Location $frontendRoot
-        try
-        {
-            $frontOut = & cmd /c "pnpm build 2>&1"
-            $frontExit = $LASTEXITCODE
+$repo = Split-Path -Parent $PSScriptRoot
+$pgBin = Join-Path $ToolRoot 'pg16/bin'
+$pgCtl = Join-Path $pgBin 'pg_ctl.exe'
+$minioExe = Join-Path $ToolRoot 'minio/minio.exe'
+if (!$Jar) {
+    Push-Location (Join-Path $repo 'backend')
+    $buildEnv = @{}
+    try {
+        # Use the embedded JUnit fixtures even if this shell previously ran start-services.
+        foreach ($key in @('SPRING_DATASOURCE_URL','SPRING_DATASOURCE_USERNAME','SPRING_DATASOURCE_PASSWORD','RUN_MINIO_TEST','SPRING_PROFILES_ACTIVE')) {
+            $buildEnv[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
+            [Environment]::SetEnvironmentVariable($key,$null,'Process')
         }
-        finally
-        {
-            Pop-Location
+        $mvnArgs = @('-ntp','package')
+        if ($SkipTests) { $mvnArgs += '-DskipTests' }
+        & mvn.cmd @mvnArgs
+        if ($LASTEXITCODE) { throw 'Backend build failed.' }
+    } finally {
+        foreach ($key in $buildEnv.Keys) { [Environment]::SetEnvironmentVariable($key,$buildEnv[$key],'Process') }
+        Pop-Location
+    }
+    $Jar = Join-Path $repo 'backend/target/campus-trade-0.1.0.jar'
+}
+$Jar = (Resolve-Path -LiteralPath $Jar).Path
+if (!$SkipFrontend) {
+    Push-Location (Join-Path $repo 'frontend')
+    try {
+        & pnpm.cmd install --frozen-lockfile
+        if ($LASTEXITCODE) { throw 'Frontend dependency installation failed.' }
+        & pnpm.cmd build
+        if ($LASTEXITCODE) { throw 'Frontend build failed.' }
+    } finally { Pop-Location }
+}
+$WorkRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkRoot)
+New-Item -Type Directory -Path $WorkRoot -ErrorAction Stop | Out-Null
+$acl = Get-Acl -LiteralPath $WorkRoot
+$acl.SetAccessRuleProtection($true,$false)
+$acl.SetAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+Set-Acl -LiteralPath $WorkRoot -AclObject $acl
+Write-Host "Rehearsal directory: $WorkRoot"
+$ports = @()
+try {
+    foreach ($wanted in @($Port,0,0,0)) {
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$wanted)
+        $listener.Start()
+        $ports += $listener
+    }
+    $apiPort,$dbPort,$objectPort,$consolePort = @($ports | ForEach-Object {$_.LocalEndpoint.Port})
+} finally { foreach ($listener in $ports) { $listener.Stop() } }
+$source = Join-Path $WorkRoot 'source'
+$recovered = Join-Path $WorkRoot 'recovered'
+$backup = Join-Path $WorkRoot 'backup'
+$expected = Join-Path $WorkRoot 'business-records.json'
+$api = "http://127.0.0.1:$apiPort"
+function Secret {
+    $bytes = New-Object byte[] 32
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return [Convert]::ToBase64String($bytes)
+}
+New-Item -Type Directory -Path $source | Out-Null
+$config = [ordered]@{DB_URL="jdbc:postgresql://127.0.0.1:$dbPort/postgres";DB_USER='campus';DB_PASSWORD=(Secret); APP_JWT_SECRET=(Secret); CAMPUS_IDENTITY_KEY=(Secret);MINIO_ACCESS_KEY='campus-qa'; MINIO_SECRET_KEY=(Secret);MINIO_ENDPOINT="http://127.0.0.1:$objectPort";MINIO_BUCKET='campus-recovery'}
+$config | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $source 'settings.json') -Encoding ascii
+$pwfile = Join-Path $source 'init-password.tmp'
+try {
+    $config.DB_PASSWORD | Set-Content -LiteralPath $pwfile -Encoding ascii
+    & (Join-Path $pgBin 'initdb.exe') -D (Join-Path $source 'postgres') -U campus -A scram-sha-256 "--pwfile=$pwfile" --encoding=UTF8 --locale=C | Out-Null
+    if ($LASTEXITCODE) { throw 'initdb failed.' }
+} finally { Remove-Item -LiteralPath $pwfile -ErrorAction SilentlyContinue }
+function Wait-Ready($process, $url) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
+    do {
+        if ($process.HasExited) { throw "Service stopped before readiness. Check logs in $WorkRoot." }
+        try { if ((Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 2).StatusCode -eq 200) { return } } catch { }
+        Start-Sleep -Milliseconds 350
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Readiness timed out: $url"
+}
+function Run-Instance([string]$root,[string]$mode) {
+    $settings = Get-Content -LiteralPath (Join-Path $root 'settings.json') -Raw | ConvertFrom-Json
+    foreach ($property in $settings.PSObject.Properties) { [Environment]::SetEnvironmentVariable($property.Name,$property.Value,'Process') }
+    $env:SPRING_DATASOURCE_URL=$settings.DB_URL
+    $env:SPRING_DATASOURCE_USERNAME=$settings.DB_USER
+    $env:SPRING_DATASOURCE_PASSWORD=$settings.DB_PASSWORD
+    $env:MINIO_ROOT_USER=$settings.MINIO_ACCESS_KEY
+    $env:MINIO_ROOT_PASSWORD=$settings.MINIO_SECRET_KEY
+    $env:MINIO_PUBLIC_ENDPOINT=$settings.MINIO_ENDPOINT
+    $pg = Join-Path $root 'postgres'
+    $pgStarted = $false
+    $app = $null
+    $minio = $null
+    try {
+        $pgStart = Start-Process $pgCtl -WindowStyle Hidden -PassThru -ArgumentList @('-D',('"'+$pg+'"'),'-l',('"'+(Join-Path $root 'pg.log')+'"'),'-o',('"-h 127.0.0.1 -p '+$dbPort+'"'),'-w','start') -RedirectStandardOutput (Join-Path $root 'pgctl.log') -RedirectStandardError (Join-Path $root 'pgctl.err')
+        $pgStart.WaitForExit()
+        if ($pgStart.ExitCode) { throw 'PostgreSQL startup failed.' }
+        $pgStarted=$true
+        $minio = Start-Process $minioExe -ArgumentList @('server',('"'+(Join-Path $root 'objects')+'"'),'--address',"127.0.0.1:$objectPort",'--console-address',"127.0.0.1:$consolePort") -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $root 'minio.log') -RedirectStandardError (Join-Path $root 'minio.err')
+        Wait-Ready $minio "$($settings.MINIO_ENDPOINT)/minio/health/ready"
+        $app = Start-Process java -WindowStyle Hidden -PassThru -ArgumentList @('-jar',('"'+$Jar+'"'),'--spring.profiles.active=demo','--server.address=127.0.0.1',"--server.port=$apiPort") -RedirectStandardOutput (Join-Path $root 'api.log') -RedirectStandardError (Join-Path $root 'api.err')
+        Wait-Ready $app "$api/api/health/ready"
+        if ($mode -eq 'seed') {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 's5-smoke.ps1') -BaseUrl $api -EvidenceDir (Join-Path $WorkRoot 'smoke')
+            if ($LASTEXITCODE) { throw 'End-to-end smoke failed.' }
         }
-        $frontOut | Add-Content -LiteralPath (Join-Path $evidenceDir "frontend-build-$stamp.log") -Encoding UTF8
-        Assert-True ($frontExit -eq 0) 'build.frontend' "pnpm build exit=$frontExit"
-        Assert-True (Test-Path -LiteralPath (Join-Path $frontendRoot 'dist\index.html')) 'build.frontend.dist' 'dist/index.html exists'
+        & node (Join-Path $PSScriptRoot 's5-recovery-probe.mjs') $mode $api $expected
+        if ($LASTEXITCODE) { throw "Recovery probe failed ($mode)." }
+    } finally {
+        foreach ($process in @($app,$minio)) { if ($process -and !$process.HasExited) { $process.Kill(); $process.WaitForExit() } }
+        if ($pgStarted) { & $pgCtl -D $pg -m fast -w stop; if ($LASTEXITCODE) { throw 'PostgreSQL shutdown failed.' } }
     }
 }
-
-# ---------- 4. 启动（干净数据目录 + 文件型 H2，便于备份恢复演练） ----------
-Write-Step '--- 4) start backend on empty data directory ---'
-New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-$jdbcUrl = "jdbc:h2:file:$($dataDir -replace '\\', '/')/campus_trade;AUTO_SERVER=TRUE"
-$appLog = Join-Path $evidenceDir "app-$stamp.log"
-$arguments = @(
-    "-jar", $jar,
-    "--spring.profiles.active=demo",
-    "--server.port=$Port",
-    "--spring.datasource.url=$jdbcUrl",
-    "--spring.jpa.hibernate.ddl-auto=update"
-)
-$process = Start-Process -FilePath 'java' -ArgumentList $arguments -RedirectStandardOutput $appLog -RedirectStandardError "$appLog.err" -PassThru -WindowStyle Hidden
-Write-Step "started java pid=$($process.Id) log=$appLog"
-
-$baseUrl = "http://localhost:$Port"
-$ready = $false
-$deadline = (Get-Date).AddSeconds($StartupTimeoutSeconds)
-while ((Get-Date) -lt $deadline)
-{
-    if ($process.HasExited)
-    {
-        Write-Step "process exited early with code $($process.ExitCode)"
-        break
+$previousEnv = @{}
+foreach ($key in (@($config.Keys) + @('SPRING_DATASOURCE_URL','SPRING_DATASOURCE_USERNAME','SPRING_DATASOURCE_PASSWORD','MINIO_ROOT_USER','MINIO_ROOT_PASSWORD','MINIO_PUBLIC_ENDPOINT'))) {
+    $previousEnv[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
+}
+try {
+    Run-Instance $source seed
+    & (Join-Path $PSScriptRoot 's5-store-snapshot.ps1') -Mode Backup -DataRoot $source -BackupRoot $backup -ServicesStopped
+    & (Join-Path $PSScriptRoot 's5-store-snapshot.ps1') -Mode Restore -DataRoot $recovered -BackupRoot $backup
+    Run-Instance $recovered verify
+    # Verify the restored database is at the highest version actually shipped in this JAR.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($Jar)
+    try {
+        $migrations = @($archive.Entries | ForEach-Object {
+            if ($_.FullName -match '^BOOT-INF/classes/db/migration/(common|postgresql)/V(\d+)__') { [int]$Matches[2] }
+        } | Sort-Object -Unique)
+    } finally { $archive.Dispose() }
+    $versionLine = Select-String -LiteralPath (Join-Path $recovered 'api.log') -Pattern 'Current version of schema "public": (\d+)' | Select-Object -Last 1
+    if (!$versionLine -or !$migrations.Count -or [int]$versionLine.Matches[0].Groups[1].Value -ne $migrations[-1]) {
+        throw 'Restored Flyway schema did not match the latest migration in the application JAR.'
     }
-    try
-    {
-        $probe = Invoke-RestMethod -Method Get -Uri "$baseUrl/api/health/ready" -TimeoutSec 3
-        if ($probe.status -eq 'UP')
-        {
-            $ready = $true
-            break
-        }
-    }
-    catch
-    {
-        Start-Sleep -Milliseconds 700
-    }
+    $smokeFile = Get-ChildItem -LiteralPath (Join-Path $WorkRoot 'smoke') -Filter '*.json' | Select-Object -First 1
+    $smoke = Get-Content -LiteralPath $smokeFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    $resultPath = "$expected.verified.json"
+    $result = Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $result | Add-Member -NotePropertyName runtime -NotePropertyValue ([ordered]@{
+        jarSha256 = (Get-FileHash -LiteralPath $Jar -Algorithm SHA256).Hash
+        postgres = [string](& (Join-Path $pgBin 'postgres.exe') --version)
+        minio = [string](& $minioExe --version | Select-Object -First 1)
+        jarMigrationVersions = $migrations
+        restoredFlywayVersion = [int]$versionLine.Matches[0].Groups[1].Value
+        smokePassed = $smoke.passed
+        smokeTotal = $smoke.total
+    })
+    [IO.File]::WriteAllText($resultPath, ($result | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
+    Write-Host "Recovery passed. Business evidence: $expected.verified.json"
+} finally {
+    foreach ($key in $previousEnv.Keys) { [Environment]::SetEnvironmentVariable($key,$previousEnv[$key],'Process') }
 }
-Assert-True $ready 'deploy.ready' "$baseUrl/api/health/ready status=UP"
-if (-not $ready)
-{
-    if (-not $process.HasExited)
-    {
-        Stop-Process -Id $process.Id -Force
-    }
-    Write-Step 'deployment rehearsal aborted: application did not become ready'
-    exit 1
-}
-$info = Invoke-RestMethod -Method Get -Uri "$baseUrl/api/health/info" -TimeoutSec 5
-Write-Step "deploy info: version=$($info.version) profiles=$($info.profiles) channel=$($info.notification.channel) backoff=$($info.notification.backoffMinutes)"
-
-# ---------- 5. 全链路冒烟 ----------
-Write-Step '--- 5) end-to-end smoke ---'
-$smokeOut = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 's5-smoke.ps1') -BaseUrl $baseUrl 2>&1
-$smokeExit = $LASTEXITCODE
-$smokeOut | ForEach-Object { Write-Step "  $_" }
-Assert-True ($smokeExit -eq 0) 'deploy.smoke' "s5-smoke.ps1 exit=$smokeExit"
-
-# ---------- 6. 停止应用、备份、恢复到干净目录 ----------
-Write-Step '--- 6) stop app, backup, restore into clean directory ---'
-if (-not $KeepRunning)
-{
-    if (-not $process.HasExited)
-    {
-        Stop-Process -Id $process.Id -Force
-        $process.WaitForExit(15000) | Out-Null
-    }
-    Start-Sleep -Seconds 2
-    Write-Step 'application stopped'
-}
-
-$backupFile = Join-Path $backupDir "s5-$stamp.sql"
-$backupOut = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 's5-backup-db.ps1') -DataDir $dataDir -OutFile $backupFile 2>&1
-$backupExit = $LASTEXITCODE
-$backupOut | ForEach-Object { Write-Step "  $_" }
-Assert-True ($backupExit -eq 0) 'deploy.backup' "s5-backup-db.ps1 exit=$backupExit file=$backupFile"
-
-$restoreOut = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 's5-restore-db.ps1') -DataDir $restoreDir -InFile $backupFile 2>&1
-$restoreExit = $LASTEXITCODE
-$restoreOut | ForEach-Object { Write-Step "  $_" }
-Assert-True ($restoreExit -eq 0) 'deploy.restore' "s5-restore-db.ps1 exit=$restoreExit dir=$restoreDir"
-
-# 比对备份清单与恢复后行数
-$manifestFile = [System.IO.Path]::ChangeExtension($backupFile, '.manifest.json')
-$restoreManifest = [System.IO.Path]::ChangeExtension($backupFile, '.restored.json')
-if ((Test-Path -LiteralPath $manifestFile) -and (Test-Path -LiteralPath $restoreManifest))
-{
-    $before = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
-    $after = Get-Content -LiteralPath $restoreManifest -Raw | ConvertFrom-Json
-    $mismatch = @()
-    foreach ($table in @('item', 'order_ticket', 'notification', 'event_outbox', 'scheduled_task_log'))
-    {
-        $b = $before.rowCounts.$table
-        $a = $after.rowCounts.$table
-        if ($null -eq $b) { continue }
-        if ($b -ne $a) { $mismatch += "$table($b->$a)" }
-    }
-    Assert-True ($mismatch.Count -eq 0) 'deploy.restore.rowcounts' ("mismatch=" + ($mismatch -join ',') + " (empty means identical)")
-}
-else
-{
-    Write-Step '[SKIP] manifest comparison skipped (manifest files missing)'
-}
-
-# ---------- 7. 汇总 ----------
-$summary = [pscustomobject]@{
-    timestamp  = (Get-Date).ToString('s')
-    port       = $Port
-    skipTests  = [bool]$SkipTests
-    jdbcUrl    = $jdbcUrl
-    jarBytes   = (Get-Item -LiteralPath $jar).Length
-    backupFile = $backupFile
-    restoreDir = $restoreDir
-    failures   = $script:failures
-    log        = $deployLog
-}
-$summaryFile = Join-Path $evidenceDir "deploy-$stamp.json"
-$summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $summaryFile -Encoding UTF8
-
-Write-Step "==================== DEPLOY SUMMARY: failures=$($script:failures) ===================="
-Write-Step "log: $deployLog"
-Write-Step "json: $summaryFile"
-
-if ($script:failures -gt 0)
-{
-    exit 1
-}
-exit 0

@@ -9,6 +9,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public interface OrderRepository extends JpaRepository<OrderTicket, String> {
+    @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from OrderTicket o where o.id = :id")
+    java.util.Optional<OrderTicket> lockOrder(String id);
+
     boolean existsByItemIdAndStatusIn(String itemId, List<OrderStatus> statuses);
 
     List<OrderTicket> findByBuyerIdOrSellerIdOrderByCreatedAtDesc(String buyer, String seller);
@@ -55,16 +59,8 @@ where o.id = :id and o.status = PENDING_SELLER_CONFIRM
 
     @Modifying(clearAutomatically = true)
     @Query(
-            """
-            update OrderTicket o set o.status = COMPLETED, o.completedAt = :now
-            where o.id = :id and o.status = PENDING_HANDOVER
-            """)
-    int complete(String id, LocalDateTime now);
-
-    @Modifying(clearAutomatically = true)
-    @Query(
-            "update OrderTicket o set o.paidOffline = true where o.id = :id and o.status <>"
-                + " CANCELLED and o.paidOffline = false")
+            "update OrderTicket o set o.paidOffline = true where o.id = :id and o.status in"
+                + " (PENDING_SELLER_CONFIRM, PENDING_HANDOVER, COMPLETED) and o.paidOffline = false")
     int markPaid(String id);
 
     @Query(

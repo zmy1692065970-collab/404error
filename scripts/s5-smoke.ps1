@@ -2,15 +2,15 @@
 # 并校验站内信、未读数、标记已读、辅助任务（扫描/补发）与健康探针。
 #
 # 用法：
-#   .\scripts\s5-smoke.ps1                                  # 后端已在 http://localhost:8080
-#   .\scripts\s5-smoke.ps1 -BaseUrl http://localhost:8080
+#   .\scripts\s5-smoke.ps1                                  # 后端已在 http://localhost:8081
+#   .\scripts\s5-smoke.ps1 -BaseUrl http://localhost:8081
 #
 # 说明：
 #   - 断言只用 ASCII 字段（状态枚举、模板编码、计数），避免 PowerShell 5.1 下载入 JSON 中文编码问题；
 #   - 每步输出 [PASS]/[FAIL]，最后按失败数返回退出码（0=全通过），原始输出写入 evidence/s5/。
 [CmdletBinding()]
 param(
-    [string]$BaseUrl = 'http://localhost:8080',
+    [string]$BaseUrl = 'http://localhost:8081',
     [string]$EvidenceDir,
     [string]$AdminStudentId = '90000001',
     [string]$AdminPassword = 'admin123'
@@ -26,7 +26,8 @@ if (-not $EvidenceDir)
 }
 New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
 
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$runId = [guid]::NewGuid()
+$stamp = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$($runId.ToString('N').Substring(0,8))"
 $logFile = Join-Path $EvidenceDir "smoke-$stamp.log"
 $resultFile = Join-Path $EvidenceDir "smoke-$stamp.json"
 
@@ -65,6 +66,7 @@ function Invoke-Api
         [string]$Path,
         [object]$Body,
         [string]$Token,
+        [string]$IdempotencyKey,
         [switch]$Raw
     )
     $headers = @{}
@@ -72,6 +74,7 @@ function Invoke-Api
     {
         $headers['Authorization'] = "Bearer $Token"
     }
+    if ($IdempotencyKey) { $headers['Idempotency-Key'] = $IdempotencyKey }
     $request = @{
         Method          = $Method
         Uri             = "$BaseUrl$Path"
@@ -84,12 +87,16 @@ function Invoke-Api
     {
         $request['Headers'] = $headers
     }
+    # Windows PowerShell uses form encoding even for empty POSTs. Spring's optional
+    # JSON request bodies still select their converter using Content-Type.
+    if ($Method -eq 'Post' -or $null -ne $Body) {
+        $request['ContentType'] = 'application/json; charset=utf-8'
+    }
     if ($null -ne $Body)
     {
         # 必须显式按 UTF-8 发字节：PS5.1 直接把字符串当 Body 时会按默认编码发送，中文会变成 '???'，
         # 这是本分支实测踩到的问题（见 docs/S5-验收记录.md）。
         $json = $Body | ConvertTo-Json -Depth 8 -Compress
-        $request['ContentType'] = 'application/json; charset=utf-8'
         $request['Body'] = [System.Text.Encoding]::UTF8.GetBytes($json)
     }
     $response = Invoke-WebRequest @request
@@ -132,33 +139,38 @@ function ConvertFrom-Utf8Response
     return [string]$Response.Content
 }
 
-function Wait-Health
+function Send-SmokeImage
 {
-    param([int]$TimeoutSeconds = 90)
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    while ((Get-Date) -lt $deadline)
-    {
-        try
-        {
-            $live = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/health/live" -TimeoutSec 5
-            if ($live.status -eq 'UP')
-            {
-                return $true
-            }
-        }
-        catch
-        {
-            Start-Sleep -Milliseconds 500
-        }
+    param([string]$Path, [string]$Token)
+    Add-Type -AssemblyName System.Net.Http
+    $client = [Net.Http.HttpClient]::new()
+    $form = [Net.Http.MultipartFormDataContent]::new()
+    try {
+        $client.DefaultRequestHeaders.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Token)
+        $bytes = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP438AAAAQBAYDFKhhdAAAAAElFTkSuQmCC')
+        $file = [Net.Http.ByteArrayContent]::new($bytes)
+        $file.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::new('image/png')
+        $form.Add($file, 'file', 'smoke.png')
+        $response = $client.PostAsync("$BaseUrl$Path", $form).GetAwaiter().GetResult()
+        $response.EnsureSuccessStatusCode() | Out-Null
+        $payload = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+        if ($payload.code -ne 0 -or -not $payload.data.id) { throw "Upload failed at $Path" }
+        return $payload.data.id
+    } finally {
+        if ($response) { $response.Dispose() }
+        $form.Dispose()
+        $client.Dispose()
     }
-    return $false
 }
 
+function Invoke-Smoke {
 Write-Log "Smoke test against $BaseUrl"
 
 # ---------- 0. 健康探针（免登录） ----------
 try
 {
+    $live = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/health/live" -TimeoutSec 10
+    Add-Step 'health.live' ($live.status -eq 'UP') "status=$($live.status)"
     $ready = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/health/ready" -TimeoutSec 10
     Add-Step 'health.ready' ($ready.status -eq 'UP' -and $ready.checks.database -eq 'UP') "status=$($ready.status) database=$($ready.checks.database)"
 }
@@ -177,54 +189,33 @@ catch
 }
 
 # ---------- 1. 账号 ----------
-$suffix = (Get-Date -Format 'HHmmss')
-$sellerId = "S5$suffix" + '1'
-$buyerId = "S5$suffix" + '2'
-$password = 'password123'
-
-function Register-And-Login
-{
-    param([string]$StudentId, [string]$Nickname)
-    $registerBody = @{
-        studentId = $StudentId
-        nickname  = $Nickname
-        realName  = '冒烟测试'
-        college   = '计算机学院'
-        password  = $password
+# Simulated identity accepts one fixed identity. Register a new student separately,
+# then trade with the two verified demo students.
+$suffix = $runId.ToString('N').Substring(0, 10)
+$studentId = '8' + ([BitConverter]::ToUInt64($runId.ToByteArray(), 0) % 100000000000).ToString('D11')
+$password = $runId.ToString('N')
+try {
+    $registered = Invoke-Api -Method Post -Path '/api/auth/register' -Body @{
+        studentId = $studentId; nickname = 'S5Student'; realName = 'Smoke Student'; college = 'Engineering'; password = $password
     }
-    Invoke-Api -Method Post -Path '/api/auth/register' -Body $registerBody | Out-Null
-    $login = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = $StudentId; password = $password }
-    return $login
-}
-
-try
-{
-    $seller = Register-And-Login -StudentId $sellerId -Nickname 'S5卖家'
-    Add-Step 'auth.register.seller' (-not [string]::IsNullOrWhiteSpace($seller.token)) "userId=$($seller.user.id)"
-}
-catch
-{
-    Add-Step 'auth.register.seller' $false $_.Exception.Message
-    throw
-}
-try
-{
-    $buyer = Register-And-Login -StudentId $buyerId -Nickname 'S5买家'
-    Add-Step 'auth.register.buyer' (-not [string]::IsNullOrWhiteSpace($buyer.token)) "userId=$($buyer.user.id)"
-}
-catch
-{
-    Add-Step 'auth.register.buyer' $false $_.Exception.Message
+    $student = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = $studentId; password = $password }
+    Add-Step 'auth.register.login' ($registered.accountStatus -eq 'UNVERIFIED' -and $student.token -and $registered.id -eq $student.user.id) "status=$($registered.accountStatus)"
+    $seller = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = '20230001'; password = 'demo123' }
+    $buyer = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = '20230002'; password = 'demo123' }
+    foreach ($actor in @($seller, $buyer)) {
+        Add-Step 'auth.login.verified_student' ($actor.user.role -eq 'STUDENT' -and $actor.user.verificationStatus -eq 'VERIFIED') "userId=$($actor.user.id)"
+    }
+} catch {
+    Add-Step 'auth.fixtures' $false $_.Exception.Message
     throw
 }
 
-# 管理员（demo profile 由 DemoDataConfig 播种）
 $adminToken = $null
 try
 {
     $admin = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = $AdminStudentId; password = $AdminPassword }
     $adminToken = $admin.token
-    Add-Step 'auth.login.admin' (-not [string]::IsNullOrWhiteSpace($adminToken)) "admin=$($admin.user.studentId)"
+    Add-Step 'auth.login.admin' ($adminToken -and $admin.user.role -eq 'ADMIN') "role=$($admin.user.role)"
 }
 catch
 {
@@ -255,6 +246,8 @@ catch
 $itemId = $item.id
 try
 {
+    $imageId = Send-SmokeImage -Path "/api/items/$itemId/images" -Token $seller.token
+    Add-Step 'item.upload' ([bool]$imageId) "imageId=$imageId"
     $submitted = Invoke-Api -Method Post -Path "/api/items/$itemId/submit" -Token $seller.token
     Add-Step 'item.submit' ($submitted.status -eq 'PENDING_REVIEW') "status=$($submitted.status)"
 }
@@ -263,33 +256,29 @@ catch
     Add-Step 'item.submit' $false $_.Exception.Message
 }
 
-if ($adminToken)
-{
-    try
-    {
-        $auditor = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = '90000002'; password = 'audit123' }
-        Invoke-Api -Method Post -Path "/api/admin/items/$itemId/audit" -Token $auditor.token -Body @{ approved = $true; rejectReason = '' } | Out-Null
-        $listed = Invoke-Api -Method Get -Path "/api/items/$itemId"
-        Add-Step 'item.audit.approve' ($listed.status -eq 'LISTED') "status=$($listed.status)"
-    }
-    catch
-    {
-        Add-Step 'item.audit.approve' $false $_.Exception.Message
-    }
-}
-else
-{
-    Add-Step 'item.audit.approve' $false 'no admin token (audit requires auditor account)'
+try {
+    $auditor = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = '90000002'; password = 'audit123' }
+    $claim = Invoke-Api -Method Put -Path "/api/review-queue/$itemId/claim" -Token $auditor.token
+    Add-Step 'item.audit.claim' ($auditor.user.role -eq 'AUDITOR' -and $claim.claimedBy -eq $auditor.user.id) "role=$($auditor.user.role)"
+    Invoke-Api -Method Put -Path "/api/review-queue/$itemId/approve" -Token $auditor.token | Out-Null
+    $listed = Invoke-Api -Method Get -Path "/api/items/$itemId"
+    Add-Step 'item.audit.approve' ($listed.status -eq 'LISTED') "status=$($listed.status)"
+} catch {
+    Add-Step 'item.audit.approve' $false $_.Exception.Message
+    throw
 }
 
 # ---------- 3. 下单 ----------
 try
 {
-    $order = Invoke-Api -Method Post -Path '/api/orders' -Token $buyer.token -Body @{
+    $orderBody = @{
         itemId             = $itemId
         agreedDeliveryTime = (Get-Date).AddDays(1).ToString('yyyy-MM-ddTHH:mm:ss')
         agreedDeliveryPlace = '图书馆一楼'
     }
+    $order = Invoke-Api -Method Post -Path '/api/orders' -Token $buyer.token -Body $orderBody -IdempotencyKey "create-$runId"
+    $replay = Invoke-Api -Method Post -Path '/api/orders' -Token $buyer.token -Body $orderBody -IdempotencyKey "create-$runId"
+    Add-Step 'order.create.replay' ($order.id -and $order.id -eq $replay.id) "orderId=$($replay.id)"
     Add-Step 'order.create' ($order.status -eq 'PENDING_SELLER_CONFIRM') "orderId=$($order.id) status=$($order.status)"
 }
 catch
@@ -404,7 +393,9 @@ catch
 
 try
 {
+    $evidenceId = Send-SmokeImage -Path "/api/orders/$orderId/evidence" -Token $seller.token
     Invoke-Api -Method Post -Path "/api/orders/$orderId/handover" -Token $seller.token -Body @{
+        evidenceIds        = @($evidenceId)
         actualDeliveryTime = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
         deliveryPlace      = '图书馆一楼'
     } | Out-Null
@@ -418,7 +409,9 @@ catch
 
 try
 {
-    $completed = Invoke-Api -Method Post -Path "/api/orders/$orderId/complete" -Token $buyer.token
+    $completed = Invoke-Api -Method Post -Path "/api/orders/$orderId/complete" -Token $buyer.token -IdempotencyKey "complete-$runId"
+    $replay = Invoke-Api -Method Post -Path "/api/orders/$orderId/complete" -Token $buyer.token -IdempotencyKey "complete-$runId"
+    Add-Step 'order.complete.replay' ($replay.id -eq $orderId -and $replay.status -eq 'COMPLETED') "status=$($replay.status)"
     Add-Step 'order.complete' ($completed.status -eq 'COMPLETED') "status=$($completed.status)"
 }
 catch
@@ -462,6 +455,8 @@ if ($adminToken)
     try
     {
         # 注入 1 次通道故障 → 本条事件应进入待补发，再由管理员手动补发成功
+        $priorInbox = Invoke-Api -Method Get -Path '/api/notifications?page=1&pageSize=50' -Token $adminToken
+        $priorNoticeIds = @($priorInbox.items | ForEach-Object { $_.id })
         $selfTest = Invoke-Api -Method Post -Path '/api/admin/notifications/self-test?failTimes=1' -Token $adminToken
         $eventId = $selfTest.event.id
         $injectOk = ($selfTest.event.status -eq 'RETRYING' -and $selfTest.event.attempts -ge 1)
@@ -476,13 +471,18 @@ if ($adminToken)
     try
     {
         $inbox = Invoke-Api -Method Get -Path '/api/notifications?page=1&pageSize=50' -Token $adminToken
-        $selfNotices = @($inbox.items | Where-Object { $_.templateCode -eq 'SELF_TEST' })
-        Add-Step 'notify.self_test_readable' ($selfNotices.Count -ge 1) "count=$($selfNotices.Count)"
+        $selfNotices = @($inbox.items | Where-Object { $_.templateCode -eq 'SELF_TEST' -and $_.refId -eq $admin.user.id -and $priorNoticeIds -notcontains $_.id })
+        Add-Step 'notify.self_test_readable' ($selfNotices.Count -eq 1) "count=$($selfNotices.Count)"
     }
     catch
     {
         Add-Step 'notify.self_test_readable' $false $_.Exception.Message
     }
+}
+
+}
+try { Invoke-Smoke } catch {
+    if ($script:failures -eq 0) { Add-Step 'smoke.execution' $false $_.Exception.Message }
 }
 
 # ---------- 汇总 ----------

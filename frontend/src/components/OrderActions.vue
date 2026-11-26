@@ -6,6 +6,9 @@ import { deliveryMethods } from '../data/tradeLabels'
 const props = defineProps({ order: Object, userId: String })
 const emit = defineEmits(['refresh', 'expired', 'busy'])
 const paths = {
+  TERMINATE: 'termination', AGREE_TERMINATION: 'termination/agree',
+  RETURN: 'returns', ACCEPT_RETURN: 'returns/accept', REFUSE_RETURN: 'returns/refuse',
+  RECEIVE_RETURN: 'returns/receive',
   ACCEPT: 'seller-confirm',
   REJECT: 'reject',
   CANCEL: 'cancel',
@@ -15,6 +18,9 @@ const paths = {
   MARK_PAID: 'paid',
 }
 const names = {
+  TERMINATE: '申请协商终止', AGREE_TERMINATION: '同意终止交易',
+  RETURN: '申请退货', ACCEPT_RETURN: '同意退货', REFUSE_RETURN: '拒绝退货并转交裁决',
+  RECEIVE_RETURN: '确认实物已退回',
   ACCEPT: '确认接单',
   REJECT: '拒绝订单',
   CANCEL: '取消订单',
@@ -29,7 +35,7 @@ const cancellation = {
   'seller confirmation timeout (24h)': '卖家超时未确认，订单已取消',
 }
 const warnings = {
-  CANCEL: '取消后，商品将重新上架。',
+  CANCEL: '确认取消本次预订？',
   COMPLETE: '请确认已经收到并验过商品。',
   MARK_PAID: '请确认已经收到这笔订单的线下款项。',
 }
@@ -48,6 +54,8 @@ const anonymous = ref(false)
 const uploads = ref([])
 const busy = ref(false)
 const error = ref('')
+const caseDetail = ref(null)
+const caseRead = ref(false)
 const evidence = ref(null)
 const photoBusy = ref(false)
 const base = computed(() => '/orders/' + encodeURIComponent(props.order.id))
@@ -60,6 +68,7 @@ const reviews = computed(() =>
 
 function choose(next) {
   error.value = ''
+  reason.value = ''
   action.value = next
   time.value = next === 'ACCEPT' ? props.order.agreedDeliveryTime?.slice(0, 16) || '' : ''
   place.value = ['ACCEPT', 'HANDOVER'].includes(next) ? props.order.agreedDeliveryPlace || '' : ''
@@ -90,6 +99,10 @@ async function commandBody() {
   switch (action.value) {
     case 'ACCEPT':
       return { agreedDeliveryTime: time.value, agreedDeliveryPlace: place.value }
+    case 'TERMINATE':
+    case 'RETURN':
+    case 'ACCEPT_RETURN':
+    case 'REFUSE_RETURN':
     case 'REJECT':
       return { reason: reason.value }
     case 'REVIEW':
@@ -143,6 +156,13 @@ async function submit() {
   }
 }
 
+async function viewCase() {
+  try {
+    caseDetail.value = (await api.request(base.value + '/returns'))[0] || null
+    caseRead.value = true
+  } catch (e) { showError(e) }
+}
+
 async function viewEvidence() {
   if (photoBusy.value) return
   photoBusy.value = true
@@ -159,6 +179,14 @@ async function viewEvidence() {
 </script>
 <template>
   <section class="order-workflow">
+    <p v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER'">协商终止申请 · {{ order.terminationReason }} · 等待对方同意</p>
+    <p v-if="order.manualReview || (order.itemFrozen && ['PENDING_SELLER_CONFIRM','PENDING_HANDOVER','RETURNING','DISPUTED'].includes(order.status))">订单等待人工处理。</p>
+    <p v-if="order.awaitingPhysicalReturn">等待卖家确认收到退回的实物。</p>
+    <template v-if="order.handover && ['RETURNING','DISPUTED','COMPLETED','CANCELLED'].includes(order.status)">
+      <el-button plain @click="viewCase">查看退货记录</el-button>
+      <p v-if="caseRead && !caseDetail">此订单没有退货记录。</p>
+      <p v-if="caseDetail">买家申请 · {{ caseDetail.buyerReason }}<br />卖家答复 · {{ caseDetail.sellerResponse || '待答复' }}<br v-if="caseDetail.decision" />{{ caseDetail.decision ? '裁决 · ' + (caseDetail.decision === 'UPHOLD' ? '交易有效' : '撤销交易') + ' · ' + caseDetail.reason : '' }}</p>
+    </template>
     <p v-if="order.cancelReason">
       取消原因 · {{ cancellation[order.cancelReason] || order.cancelReason }}
     </p>
@@ -238,8 +266,8 @@ async function viewEvidence() {
               @change="selectFiles"
           /></label>
         </template>
-        <label v-if="action === 'REJECT'"
-          >拒绝原因<textarea v-model.trim="reason" required maxlength="255" />
+        <label v-if="['REJECT','TERMINATE','RETURN','ACCEPT_RETURN','REFUSE_RETURN'].includes(action)"
+          >原因说明<textarea v-model.trim="reason" required maxlength="255" />
         </label>
         <template v-if="action === 'REVIEW'">
           <label

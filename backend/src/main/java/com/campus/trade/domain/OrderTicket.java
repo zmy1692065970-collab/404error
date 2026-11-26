@@ -54,6 +54,11 @@ public class OrderTicket {
     @Enumerated(EnumType.STRING)
     private OrderStatus status = OrderStatus.PENDING_SELLER_CONFIRM;
 
+    private boolean manualReview;
+    private String terminationRequester;
+    private String terminationReason;
+    @Transient private boolean awaitingPhysicalReturn;
+    @Transient private boolean itemFrozen;
     private boolean paidOffline;
     private String cancelReason;
     private LocalDateTime createdAt = LocalDateTime.now();

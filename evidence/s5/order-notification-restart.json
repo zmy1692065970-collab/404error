@@ -1,0 +1,9 @@
+{
+  "scenario": "order-notification-process-restart",
+  "order": "110e259a-c545-4b2e-9db9-7f31610db4ae",
+  "beforeStop": 0,
+  "afterRestart": 1,
+  "afterRepeatedScanAndRelay": 1,
+  "sameNoticeId": true,
+  "database": "PostgreSQL 16"
+}
