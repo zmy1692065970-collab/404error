@@ -4,9 +4,12 @@ import com.campus.trade.api.*;
 import com.campus.trade.domain.*;
 import com.campus.trade.repo.*;
 
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import jakarta.persistence.criteria.Predicate;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -508,9 +511,29 @@ public class ReportService {
         ReportTarget parsedTarget = targetType == null || targetType.isBlank()
                 ? null
                 : parseTarget(targetType);
-        return reports.search(
-                parsedStatus, parsedTarget, blankToNull(reporterId), blankToNull(reportedUserId),
-                from, to);
+        final ReportStatus statusFilter = parsedStatus;
+        final LocalDateTime fromFilter = from;
+        final LocalDateTime toFilter = to;
+        String reporter = blankToNull(reporterId);
+        String reported = blankToNull(reportedUserId);
+        // PostgreSQL 无法为只出现在 "? is null" 里的空参数推断类型（42P18），
+        // 因此按实际筛选条件动态拼 SQL，不让空参数进入语句。
+        Specification<ReportTicket> spec = (root, query, cb) -> {
+            List<Predicate> conditions = new ArrayList<>();
+            if (statusFilter != null) conditions.add(cb.equal(root.get("status"), statusFilter));
+            if (parsedTarget != null) conditions.add(cb.equal(root.get("targetType"), parsedTarget));
+            if (reporter != null) conditions.add(cb.equal(root.get("reporterId"), reporter));
+            if (reported != null) conditions.add(cb.equal(root.get("reportedUserId"), reported));
+            if (fromFilter != null)
+                conditions.add(cb.greaterThanOrEqualTo(root.get("createdAt"), fromFilter));
+            if (toFilter != null)
+                conditions.add(cb.lessThanOrEqualTo(root.get("createdAt"), toFilter));
+            if (query != null) {
+                query.orderBy(cb.desc(root.get("createdAt")), cb.desc(root.get("id")));
+            }
+            return cb.and(conditions.toArray(new Predicate[0]));
+        };
+        return reports.findAll(spec);
     }
 
     public Map<String, Object> staffDetail(String id, String actor) {
@@ -538,7 +561,18 @@ public class ReportService {
         SanctionType parsedType = SanctionType.parse(type);
         if (type != null && !type.isBlank() && parsedType == null)
             throw BusinessError.input("处置类型筛选值无效");
-        return sanctions.search(parsedStatus, parsedType, blankToNull(userId));
+        String filter = blankToNull(userId);
+        Specification<Sanction> spec = (root, query, cb) -> {
+            List<Predicate> conditions = new ArrayList<>();
+            if (parsedStatus != null) conditions.add(cb.equal(root.get("status"), parsedStatus));
+            if (parsedType != null) conditions.add(cb.equal(root.get("type"), parsedType));
+            if (filter != null) conditions.add(cb.equal(root.get("targetUserId"), filter));
+            if (query != null) {
+                query.orderBy(cb.desc(root.get("executedAt")), cb.desc(root.get("id")));
+            }
+            return cb.and(conditions.toArray(new Predicate[0]));
+        };
+        return sanctions.findAll(spec);
     }
 
     public List<Appeal> appeals(String status) {
@@ -558,9 +592,9 @@ public class ReportService {
         Map<String, Object> sanctionCounts = new LinkedHashMap<>();
         sanctionCounts.put("total", sanctions.count());
         for (SanctionType type : SanctionType.values())
-            sanctionCounts.put(type.name(), sanctions.search(null, type, null).size());
+            sanctionCounts.put(type.name(), sanctions.countByType(type));
         for (SanctionStatus status : SanctionStatus.values())
-            sanctionCounts.put("status_" + status.name(), sanctions.search(status, null, null).size());
+            sanctionCounts.put("status_" + status.name(), sanctions.countByStatus(status));
 
         Map<String, Object> appealCounts = new LinkedHashMap<>();
         appealCounts.put("total", appeals.count());

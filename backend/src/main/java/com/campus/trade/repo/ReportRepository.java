@@ -7,7 +7,8 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 
-public interface ReportRepository extends JpaRepository<ReportTicket, String> {
+public interface ReportRepository
+        extends JpaRepository<ReportTicket, String>, JpaSpecificationExecutor<ReportTicket> {
     List<ReportTicket> findByStatusOrderByCreatedAtDesc(ReportStatus status);
 
     List<ReportTicket> findByReporterIdOrderByCreatedAtDesc(String reporterId);
@@ -30,23 +31,4 @@ public interface ReportRepository extends JpaRepository<ReportTicket, String> {
     @Query("select r from ReportTicket r where r.id = :id")
     Optional<ReportTicket> findByIdForUpdate(@Param("id") String id);
 
-    /** 管理端组合查询：条件均可为空。 */
-    @Query(
-            """
-            select r from ReportTicket r
-            where (:status is null or r.status = :status)
-              and (:targetType is null or r.targetType = :targetType)
-              and (:reporterId is null or r.reporterId = :reporterId)
-              and (:reportedUserId is null or r.reportedUserId = :reportedUserId)
-              and (:from is null or r.createdAt >= :from)
-              and (:to is null or r.createdAt <= :to)
-            order by r.createdAt desc, r.id desc
-            """)
-    List<ReportTicket> search(
-            @Param("status") ReportStatus status,
-            @Param("targetType") ReportTarget targetType,
-            @Param("reporterId") String reporterId,
-            @Param("reportedUserId") String reportedUserId,
-            @Param("from") LocalDateTime from,
-            @Param("to") LocalDateTime to);
 }

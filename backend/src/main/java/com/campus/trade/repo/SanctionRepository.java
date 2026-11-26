@@ -6,13 +6,18 @@ import java.util.List;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 
-public interface SanctionRepository extends JpaRepository<Sanction, String> {
+public interface SanctionRepository
+        extends JpaRepository<Sanction, String>, JpaSpecificationExecutor<Sanction> {
 
     List<Sanction> findByReportIdOrderByExecutedAtDesc(String reportId);
 
     List<Sanction> findByStatusOrderByExecutedAtDesc(SanctionStatus status);
 
     List<Sanction> findByTargetUserIdOrderByExecutedAtDesc(String userId);
+
+    long countByType(SanctionType type);
+
+    long countByStatus(SanctionStatus status);
 
     boolean existsByTargetUserIdAndStatusAndType(
             String targetUserId, SanctionStatus status, SanctionType type);
@@ -32,16 +37,4 @@ public interface SanctionRepository extends JpaRepository<Sanction, String> {
     /** 期限届满的限权/封禁/下架处置，由日扫描解除。 */
     List<Sanction> findByStatusAndEndsAtBefore(SanctionStatus status, LocalDateTime cutoff);
 
-    @Query(
-            """
-            select s from Sanction s
-            where (:status is null or s.status = :status)
-              and (:type is null or s.type = :type)
-              and (:userId is null or s.targetUserId = :userId)
-            order by s.executedAt desc, s.id desc
-            """)
-    List<Sanction> search(
-            @Param("status") SanctionStatus status,
-            @Param("type") SanctionType type,
-            @Param("userId") String userId);
 }

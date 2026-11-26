@@ -1,6 +1,7 @@
 package com.campus.trade.config;
 
 import com.campus.trade.domain.*;
+import com.campus.trade.identity.PrivateFields;
 import com.campus.trade.repo.*;
 import java.math.BigDecimal;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -21,11 +22,12 @@ public class DemoDataConfig {
         CategoryRepository categories,
         ItemRepository items,
         PasswordEncoder encoder,
+        PrivateFields fields,
         TransactionTemplate transaction
     ) {
         return args -> transaction.executeWithoutResult(status -> {
             if (users.count() > 0) {
-                ensureSecondAdmin(users, encoder);
+                ensureSecondAdmin(users, encoder, fields);
                 return;
             }
             Category books = categories.findById("cat-textbook").orElseThrow();
@@ -79,15 +81,17 @@ public class DemoDataConfig {
             i.setDeliveryMethod(DeliveryMethod.IN_PERSON);
             i.setStatus(ItemStatus.LISTED);
             items.save(i);
-            ensureSecondAdmin(users, encoder);
+            ensureSecondAdmin(users, encoder, fields);
         });
     }
 
     /**
      * 演示环境保证存在第二位管理员：申诉复核要求复核人不得为原处置执行人， 只有一位管理员时无法走完改判流程。
      */
-    private void ensureSecondAdmin(UserRepository users, PasswordEncoder encoder) {
-        if (users.findByStudentIndex("90000003").isPresent()) {
+    private void ensureSecondAdmin(
+            UserRepository users, PasswordEncoder encoder, PrivateFields fields) {
+        // 学号列以密文索引存储，存在性判断必须用同一套索引函数，否则重复启动会撞唯一约束。
+        if (users.findByStudentIndex(fields.index("90000003")).isPresent()) {
             return;
         }
         saveVerified(users,

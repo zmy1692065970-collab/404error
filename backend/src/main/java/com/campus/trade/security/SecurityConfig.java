@@ -67,7 +67,8 @@ public class SecurityConfig {
                                                 "/",
                                                 "/index.html",
                                                 "/assets/**",
-                                                "/favicon.ico")
+                                                "/favicon.ico",
+                                                "/error")
                                         .permitAll()
                                         .requestMatchers(
                                                 HttpMethod.POST,
