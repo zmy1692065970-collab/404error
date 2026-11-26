@@ -9,22 +9,17 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.*;
 
-public interface ItemRepository extends JpaRepository<Item, String> {
+public interface ItemRepository extends JpaRepository<Item, String>, JpaSpecificationExecutor<Item> {
     long countBySellerIdAndStatusIn(String sellerId, Collection<ItemStatus> statuses);
 
     List<Item> findBySellerIdOrderByCreatedAtDesc(String sellerId);
 
     List<Item> findByStatusOrderByCreatedAtDesc(ItemStatus status);
 
-    @Query(
-            "select i from Item i where i.status=:status and (lower(i.title) like"
-                + " lower(concat('%',:q,'%')) or lower(i.description) like"
-                + " lower(concat('%',:q,'%'))) and (:category = '' or i.categoryId=:category) order"
-                + " by i.createdAt desc")
-    List<Item> search(
-            @Param("status") ItemStatus status,
-            @Param("q") String q,
-            @Param("category") String category);
+
+    @Modifying(clearAutomatically = true)
+    @Query("update Item i set i.status = :next, i.version = i.version + 1 where i.id = :id and i.status = :expected")
+    int transition(String id, ItemStatus expected, ItemStatus next);
 
     /** 锁在调用方的事务内持有，用于串行处理同一件商品的交易状态变更。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

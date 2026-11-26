@@ -1,4 +1,5 @@
 <script setup>
+import { conditions } from '../data/tradeLabels'
 import { computed, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../api/client'
@@ -27,12 +28,7 @@ const draft = ref(blank()),
 const busy = ref(false),
   warning = ref(''),
   fileInput = ref(null)
-const conditions = {
-  BRAND_NEW: '全新',
-  LIKE_NEW: '接近全新',
-  LIGHTLY_USED: '轻微使用',
-  HEAVILY_USED: '明显使用痕迹',
-}
+
 const editable = (row) => ['DRAFT', 'REJECTED', 'LISTED', 'DELISTED'].includes(row.status)
 const path = (key) => '/items/' + key
 function reset() {

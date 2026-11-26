@@ -9,7 +9,8 @@ import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.*;
+import java.math.BigDecimal;
+import com.campus.trade.service.MarketSearch;
 
 @RestController
 @RequestMapping("/api")
@@ -26,8 +27,13 @@ public class ItemController {
     @GetMapping("/items")
     public ApiResponse<?> search(
             @RequestParam(required = false) String q,
-            @RequestParam(required = false) String category) {
-        return ApiResponse.ok(service.search(q, category));
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) BigDecimal minPrice,
+            @RequestParam(required = false) BigDecimal maxPrice,
+            @RequestParam(required = false) ItemCondition condition,
+            @RequestParam(required = false) DeliveryMethod delivery,
+            @RequestParam(defaultValue = "newest") String sort) {
+        return ApiResponse.ok(service.search(new MarketSearch(q, category, minPrice, maxPrice, condition, delivery, sort)));
     }
 
     @GetMapping("/items/{id}")

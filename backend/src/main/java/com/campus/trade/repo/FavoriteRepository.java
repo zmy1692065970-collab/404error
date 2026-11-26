@@ -6,5 +6,5 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface FavoriteRepository extends JpaRepository<Favorite, String> {
     Optional<Favorite> findByUserIdAndItemId(String userId, String itemId);
-    List<Favorite> findByUserId(String userId);
+    List<Favorite> findByUserIdOrderByCreatedAtDescIdDesc(String userId);
 }

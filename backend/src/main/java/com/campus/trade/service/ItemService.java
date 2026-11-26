@@ -26,6 +26,7 @@ public class ItemService {
     private final ItemRepository items;
     private final CategoryRepository categories;
     private final FavoriteRepository favorites;
+    private final ReviewRepository reviews;
     private final AuditRepository audits;
     private final ItemImageRepository images;
     private final OrderRepository orders;
@@ -41,6 +42,7 @@ public class ItemService {
             ItemRepository items,
             CategoryRepository categories,
             FavoriteRepository favorites,
+            ReviewRepository reviews,
             AuditRepository audits,
             ItemImageRepository images,
             OrderRepository orders,
@@ -54,6 +56,7 @@ public class ItemService {
         this.items = items;
         this.categories = categories;
         this.favorites = favorites;
+        this.reviews = reviews;
         this.audits = audits;
         this.images = images;
         this.orders = orders;
@@ -66,9 +69,36 @@ public class ItemService {
         this.activeLimit = activeLimit;
     }
 
-    public List<Item> search(String q, String category) {
-        return items.search(
-                ItemStatus.LISTED, q == null ? "" : q.strip(), category == null ? "" : category);
+    public List<Item> search(MarketSearch filters) {
+        List<Item> result = items.findAll(filters.listedItems());
+        addSellerProfiles(result);
+        return result;
+    }
+
+    private void addSellerProfiles(List<Item> result) {
+        if (result.isEmpty()) return;
+        Set<String> ids = new HashSet<>();
+        result.forEach(item -> ids.add(item.getSellerId()));
+        var sellers = users.publicProfiles(ids);
+        var trades = new HashMap<String, Long>();
+        orders.completedTradeCounts(ids).forEach(count -> trades.put(count.getAccountId(), count.getTotal()));
+        var ratings = new HashMap<String, ReviewRepository.RatingSummary>();
+        for (var summary : reviews.receivedRatings(ids)) ratings.put(summary.getAccountId(), summary);
+        for (Item item : result) {
+            item.setSellerCompletedTrades(trades.getOrDefault(item.getSellerId(), 0L));
+            var rating = ratings.get(item.getSellerId());
+            if (rating != null) {
+                item.setSellerRatingDistribution(List.of(rating.getOneStar(), rating.getTwoStars(),
+                        rating.getThreeStars(), rating.getFourStars(), rating.getFiveStars()));
+                item.setSellerReviewCount(rating.getReviewCount());
+                item.setSellerAverageRating(rating.getAverageRating());
+            }
+            var seller = sellers.get(item.getSellerId());
+            if (seller != null) {
+                item.setSellerNickname(seller.getNickname());
+                item.setSellerCollege(seller.getCollege());
+            }
+        }
     }
 
     public List<Category> categories() {
@@ -81,8 +111,10 @@ public class ItemService {
 
     public Item get(String id) {
         Item item = locked(id);
-        if (item.getStatus() != ItemStatus.LISTED) throw BusinessError.missing("商品不存在");
+        ItemVisibility.requireListed(item);
         item.setViewCount(item.getViewCount() + 1);
+        addSellerProfiles(List.of(item));
+        audits.lastApproval(id).ifPresent(item::setLastApprovedAt);
         return item;
     }
 
@@ -294,7 +326,7 @@ public class ItemService {
 
     public List<ImageLink> imageLinks(String id, String actor) {
         Item item = items.findById(id).orElseThrow(() -> BusinessError.missing("商品不存在"));
-        if (item.getStatus() != ItemStatus.LISTED
+        if (!ItemVisibility.listed(item)
                 && !item.getSellerId().equals(actor)
                 && !(item.getStatus() == ItemStatus.PENDING_REVIEW && isReviewer(actor)))
             throw BusinessError.forbidden("无权查看该商品图片");
@@ -329,17 +361,34 @@ public class ItemService {
     }
 
     public void favorite(String user, String id) {
-        if (items.findById(id).filter(i -> i.getStatus() == ItemStatus.LISTED).isEmpty())
-            throw BusinessError.missing("商品不存在");
+        // 与商品上下架及同一商品的收藏操作串行，重复请求不会生成两条收藏。
+        ItemVisibility.requireListed(locked(id));
         if (favorites.findByUserIdAndItemId(user, id).isEmpty())
             favorites.save(new Favorite(user, id));
     }
 
     public void unfavorite(String user, String id) {
+        locked(id);
         favorites.findByUserIdAndItemId(user, id).ifPresent(favorites::delete);
     }
 
-    public List<Favorite> favorites(String user) {
-        return favorites.findByUserId(user);
+    public record FavoriteView(String id, String userId, String itemId, LocalDateTime createdAt,
+                               ItemStatus status, Item item) {}
+
+    public List<FavoriteView> favorites(String user) {
+        List<Favorite> saved = favorites.findByUserIdOrderByCreatedAtDescIdDesc(user);
+        var byId = new HashMap<String, Item>();
+        var visible = new ArrayList<Item>();
+        for (Item item : items.findAllById(saved.stream().map(Favorite::getItemId).toList())) {
+            byId.put(item.getId(), item);
+            if (ItemVisibility.listed(item)) visible.add(item);
+        }
+        addSellerProfiles(visible);
+        return saved.stream().map(favorite -> {
+            Item item = byId.get(favorite.getItemId());
+            // 失效收藏仍可移除，但商品离开公开集市后不再返回描述和图片等详情。
+            return new FavoriteView(favorite.getId(), favorite.getUserId(), favorite.getItemId(),
+                    favorite.getCreatedAt(), item.getStatus(), ItemVisibility.listed(item) ? item : null);
+        }).toList();
     }
 }

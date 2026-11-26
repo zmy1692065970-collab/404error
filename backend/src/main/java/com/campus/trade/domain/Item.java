@@ -22,6 +22,14 @@ public class Item {
 
     private String categoryId;
 
+    @Transient private String sellerNickname;
+    @Transient private String sellerCollege;
+    @Transient private long sellerCompletedTrades;
+    @Transient private java.util.List<Long> sellerRatingDistribution = java.util.List.of(0L, 0L, 0L, 0L, 0L);
+    @Transient private long sellerReviewCount;
+    @Transient private Double sellerAverageRating;
+    @Transient private LocalDateTime lastApprovedAt;
+
     @Column(length = 40)
     private String title;
 

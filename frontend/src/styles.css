@@ -490,6 +490,10 @@ button {
   align-items: center;
   gap: 6px;
 }
+.seller-rating {
+  margin-left: auto;
+  font-size: inherit;
+}
 .mini-avatar {
   width: 20px;
   height: 20px;
@@ -1288,7 +1292,7 @@ button {
     font-size: 17px;
   }
   .seller-line {
-    display: none;
+    flex-wrap: wrap;
   }
   .page-heading {
     padding: 30px 0;
@@ -1516,3 +1520,22 @@ button {
 .chat-input .el-button {
   flex: none;
 }
+
+.market-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 0 0 22px; }
+.market-filters label { display: grid; gap: 4px; font-size: 13px; }
+.market-filters input, .market-filters select { width: 110px; padding: 7px; border: 1px solid #cbd2c7; border-radius: 6px; background: white; color: inherit; }
+.market-filters .el-button + .el-button { margin-left: 0; }
+
+.order-workflow { border-top: 1px solid #dce5de; padding-top: 12px; overflow-wrap: anywhere; }
+.order-workflow h4 { margin: 8px 0; }
+.order-buttons, .order-evidence { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.order-buttons .el-button + .el-button { margin-left: 0; }
+.order-evidence img { height: 72px; width: 88px; object-fit: cover; border-radius: 6px; }
+.trade-order-form fieldset { min-width: 0; display: grid; gap: 12px; padding: 0; margin: 16px 0 4px; border: 0; }
+.trade-order-form legend { font-weight: 700; margin-bottom: 10px; }
+.trade-order-form label { display: grid; gap: 5px; }
+.trade-order-form input, .trade-order-form select, .trade-order-form textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; border: 1px solid #a9b7af; border-radius: 6px; color: #24372e; background: white; font: inherit; }
+.trade-order-form textarea { min-height: 64px; resize: vertical; }
+.trade-order-form .order-checkbox { display: flex; align-items: center; }
+.order-checkbox input { width: auto; }
+.trade-error { color: #a22e29; }

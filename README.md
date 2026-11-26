@@ -16,6 +16,8 @@ Vue 3 前端通过 Spring Boot REST API 操作商品、身份认证与审核。�
 
 首次运行会在 `%LOCALAPPDATA%/campus-trade-demo` 创建数据目录和独立随机凭据。PostgreSQL 监听 127.0.0.1:55433，MinIO API 和控制台分别使用 19000、19001，均绑定回环地址。备份时应同时保管数据库、对象目录和 `settings.json` 中的密钥。商品图片的私有桶在首次上传时创建。
 
+本地演示服务启动后，可从项目根目录运行 `node scripts/import-demo-items.mjs`，将旧版首页的 6 件示例商品连同示意图导入。脚本通过卖家和审核员接口上架商品，图片保存在 MinIO。首次导入需要联网获取示意图，重复运行会保留同名的已上架商品。使用其他后端端口时，在命令末尾加上端口号。
+
 | 演示身份 | 学号 | 密码 |
 | --- | --- | --- |
 | 卖家 | 20230001 | demo123 |
@@ -68,6 +70,22 @@ docker compose logs app
 
 访问 `http://localhost:8081`。普通 `docker compose down` 保留命名卷。库版本由 `backend/src/main/resources/db/migration/common` 管理。发布新表或字段时新增版本化 SQL；已执行的迁移保持原校验和。直接运行 JAR 默认是 prod。外部 PostgreSQL 可通过 DB_URL（完整 JDBC 地址）和 DB_USER 配置。
 
+## S2 检索、收藏与咨询
+
+在「逛一逛」中可以按商品名称、描述、类别、成色、价格和交付方式筛选已上架商品。买家登录后，点击商品卡片上的星标可收藏，在「我的收藏」刷新仍可查看。已下架的收藏保留记录，并可移除。
+
+进入商品详情，点击「咨询卖家」发起咨询。卖家从消息中心的咨询列表进入同一会话，双方都可以发送消息、刷新和查看历史记录。其他账号无法读取或回复这段会话。后端启动时 Flyway V5 创建会话和消息表。
+
+## S3 交易闭环
+
+买家在商品详情点击预约按钮。卖家打开「我的订单」查看买家留言，确认交付时间和地点，或填写原因拒单。接单前买家可以取消；卖家超过 24 小时未接单，定时任务每 10 分钟扫描并释放商品。
+
+接单后，卖家登记实际时间、地点、方式并上传 1 至 3 张交付凭证，可单独登记线下收款。买家在订单详情查看凭证并确认收货。商品随订单完成变为已售。双方各有 7×24 小时提交一次评价，商品详情展示卖家的历史成交笔数、评价数和评分。
+
+- 下单与确认收货需要请求头 `Idempotency-Key`。相同账号、操作、请求键和内容在 24 小时内重试时返回首次结果。同键更换内容返回 HTTP 409，未提供键返回 HTTP 400。
+- 数据库用条件更新和唯一索引保护同一商品的有效订单。Flyway V6 创建请求回执、交付凭证与访问记录，V7 为 PostgreSQL 建立部分唯一索引。原有订单按原状态保留，有成交留痕的历史订单按该时间计算评价期限。
+- 在独立测试库设置 `S3_STRESS=true`，可随 Maven 测试运行 20 轮、每轮 5 个买家的并发下单验收。另设 `RUN_MINIO_TEST=true` 可验证实际凭证上传、授权读取及 15 分钟签名。
+
 ## 回归验证
 
 ~~~powershell
@@ -77,7 +95,7 @@ cd ../frontend
 pnpm build
 ~~~
 
-默认 JUnit 使用测试作用域的 H2 执行同一组 Flyway 脚本。要在 PostgreSQL 上跑回归，请使用独立的空测试库，通过 SPRING_DATASOURCE_URL、SPRING_DATASOURCE_USERNAME、SPRING_DATASOURCE_PASSWORD 指向该库。启用真实对象存储测试时设置 RUN_MINIO_TEST=true，并提供 MinIO 连接变量。
+默认 JUnit 使用 H2，运行公共迁移及 H2 对应的唯一约束。要在 PostgreSQL 上跑回归，请使用独立的空测试库，通过 SPRING_DATASOURCE_URL、SPRING_DATASOURCE_USERNAME、SPRING_DATASOURCE_PASSWORD 指向该库。启用真实对象存储测试时设置 RUN_MINIO_TEST=true，并提供 MinIO 连接变量。
 
 本次 S1 在 PostgreSQL 16.6 和本机 MinIO 上完成了 24 项后端测试。另用独立数据库从注册开始，依次完成学生认证、修改资料、保存草稿、上传实物图、驳回、修改并重审上架。停止并重新启动 Java 进程后，用同一账号确认商品编号、价格、图片内容、驳回原因、审核结果和通知已读状态均保留。
 

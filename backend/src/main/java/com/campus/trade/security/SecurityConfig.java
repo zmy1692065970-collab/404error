@@ -75,6 +75,8 @@ public class SecurityConfig {
                                                 "/api/reports",
                                                 "/api/items/*/favorite")
                                         .hasAuthority("TRADE_CREATE")
+                                        .requestMatchers(HttpMethod.GET, "/api/orders/*/evidence")
+                                        .hasAnyAuthority("TRADE_HISTORY", "ROLE_ADMIN", "ROLE_AUDITOR")
                                         .requestMatchers(
                                                 "/api/orders/**",
                                                 "/api/me/favorites",

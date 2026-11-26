@@ -2,15 +2,29 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, tokenKey } from './api/client'
+import { conditions, deliveryMethods } from './data/tradeLabels'
 import ItemPhotos from './components/ItemPhotos.vue'
 import MarketEditor from './components/MarketEditor.vue'
 import IdentityPanel from './components/IdentityPanel.vue'
+import ConsultationInbox from './components/ConsultationInbox.vue'
+import OrderActions from './components/OrderActions.vue'
+import OrderAppointment from './components/OrderAppointment.vue'
 import NoticeInbox from './components/NoticeInbox.vue'
 
 const page = ref('home')
 const query = ref('')
 const activeCategory = ref('全部')
-const sortBy = ref('最新发布')
+const sortBy = ref('newest')
+const minPrice = ref('')
+const maxPrice = ref('')
+const condition = ref('')
+const delivery = ref('')
+const appliedQuery = ref('')
+let marketRevision = 0
+const messageTab = ref('notices')
+const initialConsultation = ref(null)
+const startingConsultation = ref(false)
+let sessionRevision = 0
 const selectedItem = ref(null)
 const showAuth = ref(false)
 const authMode = ref('login')
@@ -41,11 +55,19 @@ const listError = ref('')
 let listRevision = 0
 const loading = ref(false)
 const marketError = ref('')
-const favoriteIds = ref(new Set())
+const favoriteRows = ref([])
+const favoriteIds = computed(() => new Set(favoriteRows.value.map(row => row.itemId)))
+const favoriteLoading = ref(false)
+const favoriteError = ref('')
+let favoriteRevision = 0
 const items = ref([])
 const orders = ref([])
 const orderTab = ref('all')
-const selectedOrder = ref(null)
+const selectedOrderId = ref(null)
+const selectedOrder = computed(() => orders.value.find(order => order.id === selectedOrderId.value))
+const orderLoading = ref(false)
+const buying = ref(false)
+const orderSaving = ref(false)
 const showOrderDetail = ref(false)
 const auditRows = ref([])
 const form = ref({
@@ -61,30 +83,15 @@ const pageMeta = computed(
       home: ['发现好物', '在校园里，遇见刚刚好的需要'],
       favorites: ['我的收藏', '喜欢的好物，先替你保管'],
       publish: ['发布闲置', '让物品继续流转，让校园更有温度'],
-      messages: ['消息中心', '查看商品审核和学生认证的处理结果'],
+      messages: ['消息中心', '查看交易与审核通知，收发商品咨询'],
       orders: ['我的订单', '每一次交接，都值得被认真记录'],
       profile: ['个人中心', '管理资料、认证与交易记录'],
       admin: ['审核工作台', '守护每一件在校园里流转的好物'],
     })[page.value] || ['拾光校园', '让闲置找到下一位主人'],
 )
 
-const filteredItems = computed(() => {
-  const key = query.value.trim().toLowerCase()
-  let result = items.value.filter(
-    (item) => activeCategory.value === '全部' || item.category === activeCategory.value,
-  )
-  if (key)
-    result = result.filter((item) =>
-      `${item.title}${item.category}${item.location}`.toLowerCase().includes(key),
-    )
-  if (sortBy.value === '价格最低') result = [...result].sort((a, b) => a.price - b.price)
-  if (sortBy.value === '价格最高') result = [...result].sort((a, b) => b.price - a.price)
-  return result
-})
-const favoriteItems = computed(() => items.value.filter((item) => favoriteIds.value.has(item.id)))
-const COMPLETED_STATUSES = ['已完成', '已交付']
-const isCompletedOrder = (order) => COMPLETED_STATUSES.includes(order.status)
-const pendingOrders = computed(() => orders.value.filter((order) => order.status === '待交付'))
+const isCompletedOrder = order => order.status === 'COMPLETED'
+const pendingOrders = computed(() => orders.value.filter((order) => order.status === 'PENDING_HANDOVER'))
 const completedOrders = computed(() => orders.value.filter(isCompletedOrder))
 const orderCounts = computed(() => ({
   all: orders.value.length,
@@ -103,7 +110,15 @@ const orderEmpty = computed(() => {
     return { icon: '⌕', title: '暂时没有待交付的订单', text: '去集市看看，挑一件喜欢的好物吧' }
   return { icon: '⌕', title: '还没有订单', text: '下单后可以在这里查看交付进度' }
 })
-const orderTip = computed(() => selectedOrder.value?.cancelReason || selectedOrder.value?.status)
+function rememberOrders(id = '') {
+  if (user.value) sessionStorage.setItem('campus-order-page', JSON.stringify([user.value.id, id]))
+}
+
+function closeOrderDetail() {
+  showOrderDetail.value = false
+  selectedOrderId.value = null
+  if (page.value === 'orders') rememberOrders()
+}
 
 function navigate(target) {
   if (
@@ -112,10 +127,18 @@ function navigate(target) {
   )
     return
   if (target === 'admin' && !canAudit.value) return
+  buying.value = false
+  if (target === 'orders') rememberOrders()
+  else sessionStorage.removeItem('campus-order-page')
   listError.value = ''
   listRevision++
   if (['orders', 'admin'].includes(target)) loadList(target)
   if (target === 'home') loadRemote()
+  if (target === 'favorites') loadFavorites()
+  if (target === 'messages') {
+    messageTab.value = 'notices'
+    initialConsultation.value = null
+  }
   page.value = target
   selectedItem.value = null
   window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -124,63 +147,123 @@ function navigate(target) {
 function resetFilters() {
   query.value = ''
   activeCategory.value = '全部'
+  minPrice.value = maxPrice.value = condition.value = delivery.value = ''
+  sortBy.value = 'newest'
+  loadRemote()
+}
+
+function quickSearch(key) {
+  query.value = key
+  loadRemote()
 }
 
 function selectCategory(category) {
   activeCategory.value = category
   page.value = 'home'
+  loadRemote()
 }
 
-function openItem(item) {
+const approvalText = ref('')
+let detailRequest = 0
+
+async function openItem(item, knownDetail) {
+  const revision = ++detailRequest
   selectedItem.value = item
   page.value = 'detail'
+  approvalText.value = '正在读取审核记录…'
+  try {
+    const detail = knownDetail || await api.getItem(item.id)
+    if (revision !== detailRequest || selectedItem.value?.id !== item.id) return
+    selectedItem.value = marketItem(detail)
+    approvalText.value = detail.lastApprovedAt
+      ? '最近审核通过于 ' + displayTime(detail.lastApprovedAt)
+      : '暂无审核通过记录'
+  } catch (error) {
+    if (revision !== detailRequest || selectedItem.value?.id !== item.id) return
+    if (error.status === 404) {
+      navigate('home')
+      ElMessage.info('商品已下架或不存在')
+    } else {
+      approvalText.value = '审核记录暂时无法读取'
+    }
+  }
 }
 
 function openOrderDetail(order) {
-  selectedOrder.value = order
+  selectedOrderId.value = order.id
+  rememberOrders(order.id)
   showOrderDetail.value = true
 }
 
-function openNotices() {
+async function buyAgain(order) {
   showOrderDetail.value = false
-  navigate('messages')
-}
-
-function buyAgain(order) {
-  showOrderDetail.value = false
-  const item = items.value.find((candidate) => candidate.id === order.itemId)
-  if (item) {
-    openItem(item)
-    return
+  try {
+    const revision = listRevision
+    const item = await api.getItem(order.itemId)
+    if (page.value === 'orders' && revision === listRevision) openItem(marketItem(item), item)
+  } catch (error) {
+    if (error.status === 404) ElMessage.info('商品已下架或不存在')
+    else reportError(error)
   }
-  ElMessage.info('这件商品已下架，去逛逛其他好物吧')
-  navigate('home')
 }
 
 async function loadFavorites() {
-  const accountId = user.value?.id
-  if (!accountId || user.value.role !== 'STUDENT' || user.value.verificationStatus !== 'VERIFIED') return
+  if (!user.value) return
+  const revision = ++favoriteRevision
+  favoriteError.value = ''
+  if (user.value.role !== 'STUDENT' || user.value.verificationStatus !== 'VERIFIED') {
+    favoriteError.value = '收藏功能仅对已认证学生开放'
+    favoriteRows.value = []
+    return
+  }
+  favoriteLoading.value = true
   try {
     const rows = await api.request('/me/favorites')
-    if (user.value?.id === accountId) favoriteIds.value = new Set(rows.map((row) => row.itemId))
+    if (revision === favoriteRevision) favoriteRows.value = rows
   } catch (error) {
-    reportError(error)
+    if (revision !== favoriteRevision) return
+    favoriteError.value = error.message
+    if (error.status === 401) reportError(error)
+  } finally {
+    if (revision === favoriteRevision) favoriteLoading.value = false
   }
 }
 
 async function toggleFavorite(item) {
-  if (!requireLogin() || busy.value) return
+  if (!requireLogin() || busy.value || favoriteLoading.value) return
+  const session = sessionRevision
+  const add = !favoriteIds.value.has(item.id)
   busy.value = true
   try {
-    const add = !favoriteIds.value.has(item.id)
     await api.favorite(item.id, add)
-    if (add) favoriteIds.value.add(item.id)
-    else favoriteIds.value.delete(item.id)
-    ElMessage.success(add ? '已收藏' : '已取消收藏')
+    if (session !== sessionRevision) return
+    if (!add) favoriteRows.value = favoriteRows.value.filter(row => row.itemId !== item.id)
+    await loadFavorites()
+    if (session === sessionRevision) ElMessage.success(add ? '已收藏' : '已取消收藏')
   } catch (error) {
-    reportError(error)
+    if (session === sessionRevision) reportError(error)
   } finally {
-    busy.value = false
+    if (session === sessionRevision) busy.value = false
+  }
+}
+
+async function startConsultation(item) {
+  if (!requireLogin() || startingConsultation.value) return
+  const session = sessionRevision
+  const detail = detailRequest
+  startingConsultation.value = true
+  try {
+    const thread = await api.request('/consultations', {
+      method: 'POST', body: JSON.stringify({ itemId: item.id }),
+    })
+    if (session !== sessionRevision || detail !== detailRequest || page.value !== 'detail') return
+    navigate('messages')
+    messageTab.value = 'consultations'
+    initialConsultation.value = thread
+  } catch (error) {
+    if (session === sessionRevision && detail === detailRequest && page.value === 'detail') reportError(error)
+  } finally {
+    if (session === sessionRevision) startingConsultation.value = false
   }
 }
 
@@ -194,12 +277,22 @@ function requireLogin() {
 function clearSession() {
   localStorage.removeItem(tokenKey)
   user.value = null
-  favoriteIds.value = new Set()
+  sessionRevision++
+  orderSaving.value = false
+  favoriteRevision++
+  busy.value = false
+  startingConsultation.value = false
+  favoriteLoading.value = false
+  favoriteError.value = ''
+  favoriteRows.value = []
+  initialConsultation.value = null
   listRevision++
   orders.value = []
   auditRows.value = []
 
-  selectedOrder.value = null
+  sessionStorage.removeItem('campus-order-page')
+  buying.value = false
+  selectedOrderId.value = null
   showOrderDetail.value = false
 }
 
@@ -238,6 +331,7 @@ async function submitAuth() {
     }
     const result = await api.login(credentials)
     if (!result?.token || !result.user?.id) throw new Error('登录响应缺少账号信息，请重试')
+    sessionRevision++
     localStorage.setItem(tokenKey, result.token)
     user.value = result.user
     await loadFavorites()
@@ -257,15 +351,26 @@ function logout() {
   ElMessage.success('已退出登录')
 }
 
+function displayTime(value) {
+  return value?.replace('T', ' ').slice(0, 16)
+}
+
+function participantName(nickname, id) {
+  const name = nickname || '昵称未提供'
+  return id === user.value?.id ? name + '（我）' : name
+}
+
 function orderRow(record) {
   return {
     ...record,
     title: record.itemTitle || '商品 ' + record.itemId,
     amount: Number(record.price),
-    status: orderNames[record.status] || record.status,
+    statusLabel: orderNames[record.status] || record.status,
     statusType: record.status === 'COMPLETED' ? 'success' : 'info',
-    buyer: record.buyerId === user.value?.id ? '我' : record.buyerId,
-    date: record.createdAt?.replace('T', ' ').slice(0, 16),
+    buyer: participantName(record.buyerNickname, record.buyerId),
+    seller: participantName(record.sellerNickname, record.sellerId),
+    delivery: deliveryMethods[record.deliveryMethod] || '尚未约定',
+    date: displayTime(record.createdAt) || '暂无记录',
   }
 }
 // 切换页面或账号后，较早请求的响应可能最后返回。用版本号避免旧结果覆盖当前列表。
@@ -274,6 +379,7 @@ async function loadList(target) {
   listError.value = ''
   try {
     if (target === 'orders') {
+      orderLoading.value = true
       const rows = await api.listOrders()
       if (revision === listRevision) orders.value = rows.map(orderRow)
     } else if (target === 'admin') {
@@ -292,25 +398,28 @@ async function loadList(target) {
       listError.value = error.message
       reportError(error)
     }
+  } finally {
+    if (revision === listRevision && target === 'orders') orderLoading.value = false
   }
 }
 
-async function submitOrder(item) {
-  if (!requireLogin() || busy.value) return
-  busy.value = true
-  try {
-    // 使用服务端订单号和状态；请求失败时保留商品详情，供买家查看错误。
-    const order = await api.createOrder(item.id)
-    orders.value = [orderRow(order), ...orders.value.filter((row) => row.id !== order.id)]
-    items.value = items.value.filter((row) => row.id !== item.id)
-    orderTab.value = 'all'
-    navigate('orders')
-    ElMessage.success('下单成功，等待卖家确认')
-  } catch (error) {
-    reportError(error)
-  } finally {
-    busy.value = false
+function startOrder() {
+  if (!requireLogin()) return
+  if (user.value.role !== 'STUDENT' || user.value.verificationStatus !== 'VERIFIED') {
+    ElMessage.warning('下单前请先完成学生认证')
+    navigate('profile')
+    return
   }
+  buying.value = true
+}
+
+function orderCreated(order) {
+  buying.value = false
+  items.value = items.value.filter(row => row.id !== order.itemId)
+  orderTab.value = 'all'
+  navigate('orders')
+  openOrderDetail(order)
+  ElMessage.success('已提交预约，等待卖家确认')
 }
 
 async function claim(row) {
@@ -351,45 +460,87 @@ function categoryName(id) {
   return categoryRows.value.find((row) => row.id === id)?.name || id
 }
 
+function marketItem(item) {
+  return {
+    id: item.id,
+    sellerId: item.sellerId,
+    title: item.title,
+    description: item.description,
+    price: Number(item.price),
+    category: categoryName(item.categoryId),
+    delivery: deliveryMethods[item.deliveryMethod] || '交付方式尚未约定',
+    sellerRating: item.sellerReviewCount > 0 && item.sellerAverageRating != null
+      ? Number(item.sellerAverageRating).toFixed(1) + ' 分 · ' + item.sellerReviewCount + ' 条评价'
+      : '暂无评价',
+    seller: item.sellerNickname || '昵称未提供',
+    sellerSchool: item.sellerCollege || '学院未填写',
+    completedTrades: item.sellerCompletedTrades,
+    ratingBreakdown: (item.sellerRatingDistribution || [])
+      .map((count, index) => ({ stars: index + 1, count }))
+      .filter(entry => entry.count > 0)
+      .reverse()
+      .map(entry => entry.stars + ' 星 ' + entry.count + ' 条')
+      .join('，'),
+    condition: conditions[item.itemCondition] || '成色未填写',
+    posted: (item.listedAt || item.createdAt)?.slice(0, 10) || '暂无日期',
+  }
+}
+
 async function loadRemote() {
+  const revision = ++marketRevision
+  marketError.value = ''
+  appliedQuery.value = query.value.trim()
+  const filters = {
+    q: appliedQuery.value,
+    category: categoryRows.value.find(row => row.name === activeCategory.value)?.id,
+    minPrice: minPrice.value, maxPrice: maxPrice.value,
+    condition: condition.value, delivery: delivery.value, sort: sortBy.value,
+  }
   loading.value = true
   try {
-    const data = await api.listItems()
+    if ([minPrice.value, maxPrice.value].some(value => value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)))
+      throw new Error('请输入有效的非负价格')
+    if (minPrice.value !== '' && maxPrice.value !== '' && Number(minPrice.value) > Number(maxPrice.value))
+      throw new Error('最低价不能高于最高价，请调整后重新筛选')
+    const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value != null && value !== ''))
+    const data = await api.listItems(params)
+    if (revision !== marketRevision) return
     if (Array.isArray(data)) {
-      items.value = data.map((item) => ({
-        id: item.id,
-        title: item.title,
-        description: item.description,
-        price: Number(item.price),
-        category: categoryName(item.categoryId),
-        location: '校内待约定',
-        seller: '校园用户',
-        sellerSchool: '校园卖家',
-        condition: item.itemCondition || 'LIKE_NEW',
-        views: item.viewCount || 0,
-        favorite: false,
-        tags: [],
-
-        posted: item.createdAt ? new Date(item.createdAt).toLocaleDateString('zh-CN') : '刚刚',
-      }))
+      items.value = data.map(marketItem)
       marketError.value = ''
     }
   } catch (error) {
+    if (revision !== marketRevision) return
     marketError.value = error.message
     items.value = []
   } finally {
-    loading.value = false
+    if (revision === marketRevision) loading.value = false
   }
 }
 // 刷新页面时由后端验证已有令牌，再恢复账号菜单和权限。
 onMounted(async () => {
-  if (localStorage.getItem(tokenKey)) {
+  const savedToken = localStorage.getItem(tokenKey)
+  const restoreRevision = sessionRevision
+  if (savedToken) {
     try {
-      user.value = await api.me()
-      await loadFavorites()
+      const restored = await api.me()
+      if (restoreRevision === sessionRevision && localStorage.getItem(tokenKey) === savedToken) {
+        user.value = restored
+        const savedPage = sessionStorage.getItem('campus-order-page')
+        if (savedPage && page.value === 'home') {
+          const [account, orderId] = JSON.parse(savedPage)
+          if (account === restored.id) {
+            navigate('orders')
+            if (orderId) openOrderDetail({ id: orderId })
+          }
+        }
+        await loadFavorites()
+      }
     } catch (error) {
-      if ([401, 403, 404].includes(error.status)) clearSession()
-      else ElMessage.error(error.message)
+      if (restoreRevision === sessionRevision && localStorage.getItem(tokenKey) === savedToken) {
+        if ([401, 403, 404].includes(error.status)) clearSession()
+        else ElMessage.error(error.message)
+      }
     }
   }
   try {
@@ -492,7 +643,7 @@ onMounted(async () => {
               <button
                 v-for="key in ['考研资料', '宿舍好物', '数码电子']"
                 :key="key"
-                @click="query = key"
+                @click="quickSearch(key)"
               >
                 {{ key }}
               </button>
@@ -528,22 +679,30 @@ onMounted(async () => {
                   {{ activeCategory === '全部' ? '校园新鲜货' : activeCategory }}
                 </span>
                 <h2>
-                  {{ query ? `“${query}”的搜索结果` : '刚刚上新' }}
-                  <small>{{ filteredItems.length }} 件</small>
+                  {{ appliedQuery ? `“${appliedQuery}”的搜索结果` : '刚刚上新' }}
+                  <small>{{ items.length }} 件</small>
                 </h2>
               </div>
-              <el-select v-model="sortBy" size="large" class="sort-select">
-                <el-option label="最新发布" value="最新发布" />
-                <el-option label="价格最低" value="价格最低" />
-                <el-option label="价格最高" value="价格最高" />
+              <el-select v-model="sortBy" size="large" class="sort-select" @change="loadRemote">
+                <el-option label="最新发布" value="newest" />
+                <el-option label="价格最低" value="priceAsc" />
+                <el-option label="价格最高" value="priceDesc" />
               </el-select>
             </div>
+            <form class="market-filters" @submit.prevent="loadRemote">
+              <label>最低价（元）<input v-model="minPrice" type="number" min="0" step="0.01" placeholder="不限" /></label>
+              <label>最高价（元）<input v-model="maxPrice" type="number" min="0" step="0.01" placeholder="不限" /></label>
+              <label>商品成色<select v-model="condition"><option value="">不限</option><option v-for="(name, key) in conditions" :key="key" :value="key">{{ name }}</option></select></label>
+              <label>交付方式<select v-model="delivery"><option value="">不限</option><option v-for="(name, key) in deliveryMethods" :key="key" :value="key">{{ name }}</option></select></label>
+              <el-button native-type="submit" type="primary" plain>筛选</el-button>
+              <el-button @click="resetFilters">重置</el-button>
+            </form>
             <div v-if="marketError" class="empty-state">
               {{ marketError }}
               <el-button @click="loadRemote">重试</el-button>
             </div>
             <div v-else-if="loading" class="empty-state">正在寻找好物…</div>
-            <div v-else-if="!filteredItems.length" class="empty-state">
+            <div v-else-if="!items.length" class="empty-state">
               <div class="empty-icon">⌕</div>
               <h3>暂时没有找到相关商品</h3>
               <p>换个关键词，或看看其他分类吧</p>
@@ -551,7 +710,7 @@ onMounted(async () => {
             </div>
             <div v-else class="item-grid">
               <article
-                v-for="item in filteredItems"
+                v-for="item in items"
                 :key="item.id"
                 class="item-card"
                 @click="openItem(item)"
@@ -571,7 +730,7 @@ onMounted(async () => {
                   </button>
                 </div>
                 <div class="item-body">
-                  <div class="item-category">{{ item.category }} · {{ item.location }}</div>
+                  <div class="item-category">{{ item.category }} · {{ item.delivery }}</div>
                   <h3>{{ item.title }}</h3>
                   <div class="item-footer">
                     <strong>¥{{ item.price.toLocaleString() }}</strong>
@@ -580,6 +739,7 @@ onMounted(async () => {
                   <div class="seller-line">
                     <span class="mini-avatar">{{ item.seller.slice(0, 1) }}</span>
                     {{ item.seller }}
+                    <small class="seller-rating">{{ item.sellerRating }}</small>
                   </div>
                 </div>
               </article>
@@ -608,16 +768,20 @@ onMounted(async () => {
               </div>
               <p class="detail-desc">{{ selectedItem.description }}</p>
               <div class="detail-tags">
-                <span v-for="tag in selectedItem.tags" :key="tag">{{ tag }}</span>
+                <span>{{ selectedItem.delivery }}</span>
+                <span>{{ approvalText }}</span>
               </div>
               <div class="seller-card">
                 <span class="avatar large">{{ selectedItem.seller.slice(0, 1) }}</span>
                 <div>
                   <b>{{ selectedItem.seller }}</b>
                   <small>{{ selectedItem.sellerSchool }}</small>
+                  <small v-if="selectedItem.completedTrades != null">已完成 {{ selectedItem.completedTrades }} 笔交易</small>
+                  <small>卖家评价 · {{ selectedItem.sellerRating }}</small>
+                  <small v-if="selectedItem.ratingBreakdown">{{ selectedItem.ratingBreakdown }}</small>
                 </div>
-                <el-button text @click="navigate('messages')">
-                  查看审核通知
+                <el-button v-if="!user || selectedItem.sellerId !== user.id" text :loading="startingConsultation" @click="startConsultation(selectedItem)">
+                  咨询卖家
                   <el-icon><ArrowRight /></el-icon>
                 </el-button>
               </div>
@@ -632,8 +796,8 @@ onMounted(async () => {
                 <el-button
                   type="primary"
                   size="large"
-                  :disabled="busy"
-                  @click="submitOrder(selectedItem)"
+                  v-if="selectedItem.sellerId !== user?.id"
+                  @click="startOrder"
                 >
                   我想要
                 </el-button>
@@ -648,27 +812,22 @@ onMounted(async () => {
       </template>
 
       <template v-else-if="page === 'favorites'">
-        <div v-if="favoriteItems.length" class="item-grid favorites-grid">
-          <article
-            v-for="item in favoriteItems"
-            :key="item.id"
-            class="item-card"
-            @click="openItem(item)"
-          >
-            <div class="item-image">
-              <ItemPhotos :id="item.id" :title="item.title" />
-              <span class="condition">{{ item.condition }}</span>
-              <button class="heart liked" @click.stop="toggleFavorite(item)">
-                <el-icon><StarFilled /></el-icon>
-              </button>
-            </div>
-            <div class="item-body">
-              <div class="item-category">{{ item.category }} · {{ item.location }}</div>
-              <h3>{{ item.title }}</h3>
-              <div class="item-footer">
-                <strong>¥{{ item.price.toLocaleString() }}</strong>
+        <div class="split-title"><h2>收藏记录</h2><el-button :loading="favoriteLoading" @click="loadFavorites">刷新收藏</el-button></div>
+        <el-alert v-if="favoriteError" :title="favoriteError" type="error" :closable="false">
+          <el-button v-if="user.role === 'STUDENT' && user.verificationStatus !== 'VERIFIED'" link @click="navigate('profile')">查看认证进度</el-button>
+        </el-alert>
+        <div v-else-if="favoriteLoading" class="empty-state">正在读取收藏…</div>
+        <div v-else-if="favoriteRows.length" class="item-grid favorites-grid">
+          <article v-for="row in favoriteRows" :key="row.id" class="item-card">
+            <template v-if="row.status === 'LISTED' && row.item">
+              <div class="item-image" @click="openItem(marketItem(row.item))"><ItemPhotos :id="row.itemId" :title="row.item.title" /></div>
+              <div class="item-body">
+                <h3>{{ row.item.title }}</h3><strong>¥{{ row.item.price }}</strong>
+                <el-button link @click="openItem(marketItem(row.item))">查看商品</el-button>
               </div>
-            </div>
+            </template>
+            <div v-else class="item-body"><h3>商品暂不可查看</h3><el-tag>{{ statusNames[row.status] || '不可用' }}</el-tag></div>
+            <div class="item-body"><small>收藏于 {{ displayTime(row.createdAt) }}</small> <el-button link :disabled="busy" @click="toggleFavorite({ id: row.itemId })">移除收藏</el-button></div>
           </article>
         </div>
         <div v-else class="empty-state">
@@ -686,7 +845,14 @@ onMounted(async () => {
         :status-names="statusNames"
         @profile="navigate('profile')"
       />
-      <NoticeInbox v-else-if="page === 'messages'" />
+      <template v-else-if="page === 'messages' && user">
+        <div class="order-tabs">
+          <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">交易与审核通知</button>
+          <button :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
+        </div>
+        <NoticeInbox v-if="messageTab === 'notices'" :key="user.id" />
+        <ConsultationInbox v-else :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
+      </template>
       <template v-else-if="page === 'orders'">
         <section class="orders-card">
           <div class="order-tabs">
@@ -703,7 +869,9 @@ onMounted(async () => {
               <i>{{ orderCounts.completed }}</i>
             </button>
           </div>
-          <div v-if="!filteredOrders.length && !listError" class="empty-state orders-empty">
+          <el-button text :loading="orderLoading" @click="loadList('orders')">刷新订单</el-button>
+          <div v-if="orderLoading" class="empty-state">正在读取订单…</div>
+          <div v-else-if="!filteredOrders.length && !listError" class="empty-state orders-empty">
             <div class="empty-icon">{{ orderEmpty.icon }}</div>
             <h3>{{ orderEmpty.title }}</h3>
             <p>{{ orderEmpty.text }}</p>
@@ -714,10 +882,10 @@ onMounted(async () => {
             <div class="order-main">
               <span>订单号 {{ order.id }}</span>
               <h3>{{ order.title }}</h3>
-              <small>{{ order.date }} · 线下面交</small>
+              <small>{{ order.date }} · {{ order.delivery }}</small>
             </div>
             <strong>¥{{ order.amount.toLocaleString() }}</strong>
-            <el-tag :type="order.statusType" effect="plain">{{ order.status }}</el-tag>
+            <el-tag :type="order.statusType" effect="plain">{{ order.statusLabel }}</el-tag>
             <el-button type="primary" plain @click="openOrderDetail(order)">查看详情</el-button>
             <el-button v-if="isCompletedOrder(order)" text @click="buyAgain(order)">
               再次购买
@@ -844,15 +1012,18 @@ onMounted(async () => {
       </button>
     </el-dialog>
 
-    <el-dialog v-model="showOrderDetail" width="520px" class="order-dialog" title="订单详情">
-      <div v-if="selectedOrder" class="order-detail">
+    <OrderAppointment v-if="buying && selectedItem && user" :key="user.id + selectedItem.id" :item="selectedItem" :user-id="user.id" @close="buying = false" @created="orderCreated" @expired="reportError" />
+    <el-dialog v-model="showOrderDetail" width="min(560px, 94vw)" class="order-dialog" title="订单详情" :close-on-click-modal="!orderSaving" :close-on-press-escape="!orderSaving" :show-close="!orderSaving" @close="closeOrderDetail">
+      <el-alert v-if="listError" :title="listError" type="error" :closable="false" />
+      <div v-else-if="orderLoading || !selectedOrder" class="muted">{{ orderLoading ? '正在读取订单…' : '未找到该订单' }}</div>
+      <div v-else class="order-detail">
         <div class="order-detail-product">
           <ItemPhotos :id="selectedOrder.itemId" :title="selectedOrder.title" />
           <div>
             <span class="eyebrow">订单号 {{ selectedOrder.id }}</span>
             <h3>{{ selectedOrder.title }}</h3>
             <el-tag :type="selectedOrder.statusType" effect="plain">
-              {{ selectedOrder.status }}
+              {{ selectedOrder.statusLabel }}
             </el-tag>
           </div>
         </div>
@@ -867,34 +1038,38 @@ onMounted(async () => {
           </div>
           <div>
             <dt>交付方式</dt>
-            <dd>线下面交</dd>
+            <dd>{{ selectedOrder.delivery }}</dd>
           </div>
           <div>
             <dt>买家</dt>
             <dd>{{ selectedOrder.buyer }}</dd>
           </div>
+          <div>
+            <dt>卖家</dt>
+            <dd>{{ selectedOrder.seller }}</dd>
+          </div>
+          <div>
+            <dt>约定交付时间</dt>
+            <dd>{{ displayTime(selectedOrder.agreedDeliveryTime) || '尚未约定' }}</dd>
+          </div>
+          <div>
+            <dt>约定交付地点</dt>
+            <dd>{{ selectedOrder.agreedDeliveryPlace || '尚未约定' }}</dd>
+          </div>
+          <div v-if="selectedOrder.remark">
+            <dt>买家留言</dt>
+            <dd>{{ selectedOrder.remark }}</dd>
+          </div>
+          <div>
+            <dt>线下收款</dt>
+            <dd>{{ selectedOrder.paidOffline ? '卖家已登记收款' : '尚未登记收款' }}</dd>
+          </div>
         </dl>
-        <p class="order-detail-tip">
-          <el-icon><CircleCheck /></el-icon>
-          <span>{{ orderTip }}</span>
-        </p>
+        <OrderActions :key="selectedOrder.id" :order="selectedOrder" :user-id="user.id" @refresh="loadList('orders')" @busy="orderSaving = $event" @expired="reportError" />
       </div>
       <template #footer>
-        <el-button @click="showOrderDetail = false">关闭</el-button>
-        <el-button
-          v-if="selectedOrder && selectedOrder.status === '待交付'"
-          type="primary"
-          @click="openNotices"
-        >
-          查看审核通知
-        </el-button>
-        <el-button
-          v-else-if="selectedOrder && isCompletedOrder(selectedOrder)"
-          type="primary"
-          @click="buyAgain(selectedOrder)"
-        >
-          再次购买
-        </el-button>
+        <el-button :disabled="orderSaving" @click="closeOrderDetail">关闭</el-button>
+        <el-button :disabled="orderSaving" :loading="orderLoading" @click="loadList('orders')">刷新订单</el-button>
       </template>
     </el-dialog>
   </div>

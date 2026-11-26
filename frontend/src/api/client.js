@@ -116,15 +116,27 @@ export const api = {
   async listOrders() {
     return request('/orders')
   },
-  async createOrder(itemId) {
-    return request('/orders', {
-      method: 'POST',
-      body: JSON.stringify({
-        itemId,
-        agreedDeliveryTime: new Date(Date.now() + 86400000).toISOString().slice(0, 19),
-        agreedDeliveryPlace: '校内待约定',
-      }),
-    })
+  async orderCommand(userId, path, body) {
+    const payload = body == null ? undefined : JSON.stringify(body)
+    // 响应丢失时保留同一请求键，避免买家重试产生第二次业务操作。
+    const slot = JSON.stringify(['campus-order-retry', userId, path, payload])
+    let key = sessionStorage.getItem(slot)
+    if (!key) {
+      key = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
+      sessionStorage.setItem(slot, key)
+    }
+    try {
+      const result = await request(path, {
+        method: 'POST', body: payload, headers: { 'Idempotency-Key': key },
+      })
+      sessionStorage.removeItem(slot)
+      return result
+    } catch (error) {
+      if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) {
+        sessionStorage.removeItem(slot)
+      }
+      throw error
+    }
   },
   async listMessages() {
     return request('/messages')

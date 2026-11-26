@@ -51,6 +51,14 @@ public class ItemMediaStore {
     }
 
     public void put(String digest, String type, byte[] bytes) {
+        putObject("items/" + digest, type, bytes);
+    }
+
+    void putEvidence(String key, ImageContent image) {
+        putObject("evidence/" + key, image.type(), image.bytes());
+    }
+
+    private void putObject(String key, String type, byte[] bytes) {
         if (storage == null) throw BusinessError.upload("图片存储尚未配置");
         try {
             ensureBucket();
@@ -58,7 +66,7 @@ public class ItemMediaStore {
             storage.putObject(
                     PutObjectArgs.builder()
                             .bucket(bucket)
-                            .object("items/" + digest)
+                            .object(key)
                             .contentType(type)
                             .stream(new ByteArrayInputStream(bytes), bytes.length, -1)
                             .build());
@@ -73,14 +81,22 @@ public class ItemMediaStore {
     }
 
     public String url(String digest) {
+        return signedUrl("items/" + digest, 24 * 60);
+    }
+
+    String evidenceUrl(String key) {
+        return signedUrl("evidence/" + key, 15);
+    }
+
+    private String signedUrl(String key, int minutes) {
         if (signer == null) throw BusinessError.upload("图片存储尚未配置");
         try {
             return signer.getPresignedObjectUrl(
                     GetPresignedObjectUrlArgs.builder()
                             .method(Method.GET)
                             .bucket(bucket)
-                            .object("items/" + digest)
-                            .expiry(24, TimeUnit.HOURS)
+                            .object(key)
+                            .expiry(minutes, TimeUnit.MINUTES)
                             .build());
         } catch (Exception ex) {
             throw BusinessError.upload("图片链接暂时不可用");

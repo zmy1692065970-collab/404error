@@ -32,7 +32,8 @@ public class NotificationController {
                 db.query(
                         """
                         SELECT n.*, i.title FROM s1_notification n
-                        LEFT JOIN item i ON n.entity_type = 'ITEM' AND i.id = n.entity_id
+                        LEFT JOIN order_ticket o ON n.entity_type = 'ORDER' AND o.id = n.entity_id
+                        LEFT JOIN item i ON i.id = CASE WHEN n.entity_type = 'ITEM' THEN n.entity_id ELSE o.item_id END
                         WHERE n.recipient_id = ? AND n.id < ? ORDER BY n.id DESC LIMIT 50
                         """,
                         (rows, index) ->

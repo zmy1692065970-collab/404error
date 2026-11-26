@@ -8,7 +8,7 @@ spring:
     username: ${DB_USER:campus}
     password: ${DB_PASSWORD}
   flyway:
-    locations: classpath:db/migration/common
+    locations: classpath:db/migration/common,classpath:db/migration/{vendor}
     clean-disabled: true
   jpa:
     open-in-view: false

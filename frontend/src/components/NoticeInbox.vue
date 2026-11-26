@@ -13,6 +13,10 @@ const names = {
   ACTIVE: '已认证',
   PENDING: '审核中',
   VERIFYING: '审核中',
+  PENDING_SELLER_CONFIRM: '待卖家确认',
+  PENDING_HANDOVER: '待交付',
+  COMPLETED: '交易完成',
+  CANCELLED: '订单已取消',
 }
 async function load(append = false) {
   busy.value = true
@@ -42,14 +46,15 @@ onMounted(() => load())
 <template>
   <section class="form-card">
     <div class="split-title">
-      <h2>审核通知</h2>
+      <h2>交易与审核通知</h2>
       <el-button :disabled="busy" @click="load()">刷新</el-button>
     </div>
     <el-alert v-if="error" :title="error" type="error" />
-    <p v-if="!notices.length && !busy && !error">暂无审核通知。</p>
+    <p v-if="!notices.length && !busy && !error">暂无通知。</p>
     <article v-for="n in notices" :key="n.id" class="notice">
       <div>
-        <strong>{{ n.type === 'ITEM' ? n.title : '学生认证' }}</strong>
+        <strong v-if="n.type === 'ORDER'">订单 · {{ n.title || n.targetId }}</strong>
+        <strong v-else>{{ n.type === 'ITEM' ? n.title : '学生认证' }}</strong>
         · {{ names[n.state] || n.state }}
         <p v-if="n.reason">{{ n.reason }}</p>
         <small>{{ n.createdAt.replace('T', ' ').slice(0, 16) }}</small>

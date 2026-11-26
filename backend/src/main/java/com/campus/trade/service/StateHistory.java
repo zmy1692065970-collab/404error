@@ -47,6 +47,14 @@ SELECT seller_id, 'ITEM', id, ?, ? FROM item WHERE id = ?
                     newState,
                     reason,
                     entityId);
+        } else if ("ORDER".equals(type)) {
+            // 超时同时告知双方；用户触发的流转告知对方。
+            db.update("""
+                    INSERT INTO s1_notification(recipient_id, entity_type, entity_id, state, reason)
+                    SELECT u.id, 'ORDER', o.id, ?, ? FROM order_ticket o
+                    JOIN user_account u ON u.id IN (o.buyer_id, o.seller_id)
+                    WHERE o.id = ? AND u.id <> ?
+                    """, newState, reason, entityId, actorId);
         } else if ("ACCOUNT".equals(type)) {
             db.update(
                     """

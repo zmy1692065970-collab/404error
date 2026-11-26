@@ -4,237 +4,312 @@ import com.campus.trade.api.*;
 import com.campus.trade.domain.*;
 import com.campus.trade.repo.*;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
-import java.util.List;
+import java.util.*;
 
 @Service
 public class OrderService {
-
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(OrderService.class);
     private final StateHistory history;
     private final ItemRepository items;
     private final OrderRepository orders;
     private final HandoverRepository handovers;
     private final ReviewRepository reviews;
+    private final UserRepository users;
+    private final HandoverEvidence evidence;
+    private final TransactionTemplate expiryTransaction;
+    private final long reviewDays;
+    private final long timeoutHours;
 
     public OrderService(
-            ItemRepository i,
-            OrderRepository o,
-            HandoverRepository h,
+            ItemRepository items,
+            OrderRepository orders,
+            HandoverRepository handovers,
             StateHistory history,
-            ReviewRepository r) {
+            ReviewRepository reviews,
+            UserRepository users,
+            HandoverEvidence evidence,
+            PlatformTransactionManager transactions,
+            @Value("${review.window-days:7}") long reviewDays,
+            @Value("${order.confirm-timeout-hours:24}") long timeoutHours) {
+        this.items = items;
+        this.orders = orders;
+        this.handovers = handovers;
         this.history = history;
-        items = i;
-        orders = o;
-        handovers = h;
-        reviews = r;
+        this.reviews = reviews;
+        this.users = users;
+        this.evidence = evidence;
+        this.reviewDays = reviewDays;
+        this.timeoutHours = timeoutHours;
+        this.expiryTransaction = new TransactionTemplate(transactions);
+        this.expiryTransaction.setPropagationBehavior(
+                TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    /** 下单时先锁定商品，再核对上架状态，确保两个买家无法同时预订同一件商品。 */
     @Transactional
-    public OrderTicket create(String buyer, OrderRequest r) {
-        Item i = items.findByIdForUpdate(r.itemId()).orElseThrow();
-        if (!i.getStatus().equals(ItemStatus.LISTED)) {
-            throw new IllegalArgumentException("item is not listed");
+    public OrderTicket create(String buyer, OrderRequest request) {
+        String id = request.itemId();
+        if (items.transition(id, ItemStatus.LISTED, ItemStatus.RESERVED) == 0) {
+            if (!items.existsById(id)) throw BusinessError.missing("商品不存在");
+            throw BusinessError.conflict("该商品当前不可预订");
         }
-        if (i.getSellerId().equals(buyer)) {
-            throw new SecurityException("seller cannot buy own item");
-        }
-        changeItem(i, ItemStatus.RESERVED, buyer, "买家预订");
-        items.save(i);
-        OrderTicket o = new OrderTicket();
-        o.setItemId(i.getId());
-        o.setItemTitle(i.getTitle());
-        o.setBuyerId(buyer);
-        o.setSellerId(i.getSellerId());
-        o.setPrice(i.getPrice());
-        o.setDeliveryMethod(i.getDeliveryMethod());
-        o.setAgreedDeliveryTime(r.agreedDeliveryTime());
-        o.setAgreedDeliveryPlace(r.agreedDeliveryPlace());
-        return orders.save(o);
+        // 在占用成功后读取成交快照，避免并发编辑导致旧价格或旧交付方式进入订单。
+        Item item = items.findById(id).orElseThrow();
+        if (item.getSellerId().equals(buyer)) throw BusinessError.rule("不能购买本人发布的商品");
+        OrderTicket order = new OrderTicket();
+        order.setItemId(id);
+        order.setBuyerId(buyer);
+        order.setSellerId(item.getSellerId());
+        order.setPrice(item.getPrice());
+        order.setRemark(request.remark());
+        order.setDeliveryMethod(item.getDeliveryMethod());
+        order.setAgreedDeliveryTime(request.agreedDeliveryTime());
+        order.setAgreedDeliveryPlace(request.agreedDeliveryPlace());
+        order = orders.saveAndFlush(order);
+        order.setItemTitle(item.getTitle());
+        history.record("ITEM", id, "LISTED", "RESERVED", buyer, "买家预订");
+        history.record("ORDER", order.getId(), null, order.getStatus().name(), buyer, "买家下单");
+        return order;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<OrderTicket> list(String user) {
         List<OrderTicket> result = orders.findByBuyerIdOrSellerIdOrderByCreatedAtDesc(user, user);
-        // 订单只保存商品 ID。一次查询补齐列表所需的标题，避免按订单逐条查库。
-        var titles = new java.util.HashMap<String, String>();
+        if (result.isEmpty()) return result;
+        var titles = new HashMap<String, String>();
         items.findAllById(result.stream().map(OrderTicket::getItemId).distinct().toList())
                 .forEach(item -> titles.put(item.getId(), item.getTitle()));
-        result.forEach(order -> order.setItemTitle(titles.get(order.getItemId())));
+        var participantIds = new HashSet<String>();
+        var byId = new HashMap<String, OrderTicket>();
+        for (OrderTicket order : result) {
+            participantIds.add(order.getBuyerId());
+            participantIds.add(order.getSellerId());
+            byId.put(order.getId(), order);
+        }
+        var participants = users.publicProfiles(participantIds);
+        handovers
+                .findByOrderIdIn(byId.keySet())
+                .forEach(h -> byId.get(h.getOrderId()).setHandover(h));
+        for (Review review : reviews.findByOrderIdIn(List.copyOf(byId.keySet()))) {
+            OrderTicket order = byId.get(review.getOrderId());
+            var summary = OrderTicket.ReviewSummary.from(review);
+            if (user.equals(review.getReviewerId())) {
+                order.setAlreadyReviewed(true);
+                order.setMyReview(summary);
+            } else {
+                order.setCounterpartyReview(summary);
+            }
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (OrderTicket order : result) {
+            order.setItemTitle(titles.get(order.getItemId()));
+            var buyer = participants.get(order.getBuyerId());
+            var seller = participants.get(order.getSellerId());
+            if (buyer != null) order.setBuyerNickname(buyer.getNickname());
+            if (seller != null) order.setSellerNickname(seller.getNickname());
+            if (order.getCompletedAt() != null)
+                order.setReviewDeadline(order.getCompletedAt().plusDays(reviewDays));
+            order.setAllowedActions(actions(order, user.equals(order.getSellerId()), now));
+        }
+        return result;
+    }
+
+    private List<String> actions(OrderTicket order, boolean seller, LocalDateTime now) {
+        List<String> result = new ArrayList<>();
+        switch (order.getStatus()) {
+            case PENDING_SELLER_CONFIRM ->
+                    result.addAll(seller ? List.of("ACCEPT", "REJECT") : List.of("CANCEL"));
+            case PENDING_HANDOVER -> {
+                if (seller && order.getHandover() == null) result.add("HANDOVER");
+                if (!seller && order.getHandover() != null) result.add("COMPLETE");
+            }
+            case COMPLETED -> {
+                if (!order.isAlreadyReviewed() && reviewOpen(order, now)) result.add("REVIEW");
+            }
+            default -> {}
+        }
+        if (seller && !order.isPaidOffline() && order.getStatus() != OrderStatus.CANCELLED)
+            result.add("MARK_PAID");
         return result;
     }
 
     @Transactional
     public OrderTicket sellerConfirm(String user, String id) {
-        OrderTicket o = lockedOrder(id);
-        if (!o.getSellerId().equals(user)) {
-            throw new SecurityException("only seller");
-        }
-        if (o.getStatus() != OrderStatus.PENDING_SELLER_CONFIRM) {
-            throw new IllegalArgumentException("invalid order state");
-        }
-        o.setStatus(OrderStatus.PENDING_HANDOVER);
-        return orders.save(o);
+        return sellerConfirm(user, id, null);
     }
 
-    /** 卖家拒绝订单：仅限待确认状态，必须填写原因；订单取消并释放商品（FR-06-06）。 */
+    @Transactional
+    public OrderTicket sellerConfirm(String user, String id, AcceptOrderRequest proposal) {
+        OrderTicket order = get(id);
+        requireSeller(user, order);
+        if (order.getStatus() != OrderStatus.PENDING_SELLER_CONFIRM) {
+            throw BusinessError.conflict("订单已不在待卖家确认状态");
+        }
+        LocalDateTime time =
+                proposal == null || proposal.agreedDeliveryTime() == null
+                        ? order.getAgreedDeliveryTime()
+                        : proposal.agreedDeliveryTime();
+        String place =
+                proposal == null || proposal.agreedDeliveryPlace() == null
+                        ? order.getAgreedDeliveryPlace()
+                        : proposal.agreedDeliveryPlace();
+        if (time == null || place == null || place.isBlank()) {
+            throw BusinessError.input("请确定交付时间和地点后再接受订单");
+        }
+        if (orders.accept(id, time, place) != 1) throw BusinessError.conflict("订单已不在待卖家确认状态");
+        history.record("ORDER", id, "PENDING_SELLER_CONFIRM", "PENDING_HANDOVER", user, "卖家接受订单");
+        return get(id);
+    }
+
     @Transactional
     public OrderTicket reject(String user, String id, String reason) {
-        OrderTicket o = lockedOrder(id);
-        if (!o.getSellerId().equals(user)) {
-            throw new SecurityException("only seller");
-        }
-        if (o.getStatus() != OrderStatus.PENDING_SELLER_CONFIRM) {
-            throw new IllegalArgumentException("order is not awaiting seller confirmation");
-        }
-        if (reason == null || reason.isBlank()) {
-            throw new IllegalArgumentException("reject reason is required");
-        }
-        o.setStatus(OrderStatus.CANCELLED);
-        o.setCancelReason(reason.trim());
-        releaseItem(o.getItemId(), user, o.getCancelReason());
-        return orders.save(o);
+        OrderTicket order = get(id);
+        requireSeller(user, order);
+        if (reason == null || reason.isBlank()) throw BusinessError.input("请填写拒绝原因");
+        return cancelPending(order, user, reason.trim());
     }
 
-    @Transactional
-    public HandoverRecord handover(String user, String id, HandoverRequest r) {
-        OrderTicket o = lockedOrder(id);
-        if (!o.getSellerId().equals(user)) {
-            throw new SecurityException("only seller");
-        }
-        if (o.getStatus() != OrderStatus.PENDING_HANDOVER) {
-            throw new IllegalArgumentException("seller must confirm first");
-        }
-        return handovers.save(
-                new HandoverRecord(
-                        id, r.actualDeliveryTime(), r.deliveryPlace(), o.getDeliveryMethod()));
-    }
-
-    /** 卖家登记线下已收款：只勾选事实，不接在线支付（FR-06-09）。 */
-    @Transactional
-    public OrderTicket markPaid(String user, String id) {
-        OrderTicket o = lockedOrder(id);
-        if (!o.getSellerId().equals(user)) {
-            throw new SecurityException("only seller");
-        }
-        if (o.getStatus() == OrderStatus.CANCELLED) {
-            throw new IllegalArgumentException("cancelled order cannot be marked as paid");
-        }
-        o.setPaidOffline(true);
-        return orders.save(o);
-    }
-
-    /** 买家确认收货后，在同一事务内确认交付记录、完成订单并标记商品已售。 */
-    @Transactional
-    public OrderTicket complete(String user, String id) {
-        OrderTicket o = lockedOrder(id);
-        if (!o.getBuyerId().equals(user)) {
-            throw new SecurityException("only buyer");
-        }
-        if (o.getStatus() == OrderStatus.COMPLETED) return o;
-        if (o.getStatus() != OrderStatus.PENDING_HANDOVER)
-            throw BusinessError.conflict("当前订单无法确认收货");
-        HandoverRecord h =
-                handovers
-                        .findByOrderId(id)
-                        .orElseThrow(() -> new IllegalArgumentException("handover not recorded"));
-        h.setBuyerConfirmed(true);
-        handovers.save(h);
-        o.setStatus(OrderStatus.COMPLETED);
-        Item i = items.findByIdForUpdate(o.getItemId()).orElseThrow();
-        if (i.getStatus() != ItemStatus.RESERVED) throw BusinessError.conflict("商品已不在预订状态");
-        changeItem(i, ItemStatus.SOLD, user, "买家确认收货");
-        items.save(i);
-        return orders.save(o);
-    }
-
-    /** 取消订单：只允许卖家确认前取消，避免已进入交付环节的订单被单方面取消（FR-06-04）。 */
     @Transactional
     public OrderTicket cancel(String user, String id) {
-        OrderTicket o = lockedOrder(id);
-        if (!o.getBuyerId().equals(user) && !o.getSellerId().equals(user)) {
-            throw new SecurityException("not an order participant");
-        }
-        if (o.getStatus() != OrderStatus.PENDING_SELLER_CONFIRM) {
-            throw new IllegalArgumentException(
-                    "order can only be cancelled before seller confirmation");
-        }
-        o.setStatus(OrderStatus.CANCELLED);
-        o.setCancelReason(
-                o.getBuyerId().equals(user) ? "cancelled by buyer" : "cancelled by seller");
-        releaseItem(o.getItemId(), user, o.getCancelReason());
-        return orders.save(o);
+        OrderTicket order = get(id);
+        if (!user.equals(order.getBuyerId())) throw BusinessError.forbidden("只有买家可取消待确认订单");
+        return cancelPending(order, user, "买家取消订单");
     }
 
-    /**
-     * 定时任务入口：待卖家确认超过 24 小时的订单自动取消并释放商品（FR-06-07）。
-     *
-     * @return 本次处理的订单数
-     */
-    @Transactional
+    private OrderTicket cancelPending(OrderTicket order, String user, String reason) {
+        LocalDateTime now = LocalDateTime.now();
+        if (orders.cancelPending(order.getId(), reason, now, false, now) != 1)
+            throw BusinessError.conflict("订单已不在待卖家确认状态");
+        releaseItem(order, user, reason);
+        return get(order.getId());
+    }
+
+    private void releaseItem(OrderTicket order, String actor, String reason) {
+        if (items.transition(order.getItemId(), ItemStatus.RESERVED, ItemStatus.LISTED) != 1)
+            throw BusinessError.conflict("商品已不在预订状态");
+        history.record(
+                "ORDER", order.getId(), "PENDING_SELLER_CONFIRM", "CANCELLED", actor, reason);
+        history.record("ITEM", order.getItemId(), "RESERVED", "LISTED", actor, reason);
+    }
+
+    /** 每条候选订单使用独立短事务；条件更新在竞争写入后重新检查状态及截止时间。 */
     public int cancelExpired() {
-        LocalDateTime deadline = LocalDateTime.now().minusHours(24);
-        List<String> expired = orders.expiredIds(OrderStatus.PENDING_SELLER_CONFIRM, deadline);
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime deadline = now.minusHours(timeoutHours);
         int cancelled = 0;
-        for (String id : expired) {
-            // 扫描之后可能已接单，获取订单锁后重新核验，避免错放预订库存。
-            OrderTicket o = lockedOrder(id);
-            if (o.getStatus() != OrderStatus.PENDING_SELLER_CONFIRM
-                    || !o.getCreatedAt().isBefore(deadline)) continue;
-            o.setStatus(OrderStatus.CANCELLED);
-            o.setCancelReason("seller confirmation timeout (24h)");
-            releaseItem(o.getItemId(), "SYSTEM", o.getCancelReason());
-            cancelled++;
+        for (String id : orders.expiredIds(deadline)) {
+            try {
+                Boolean changed =
+                        expiryTransaction.execute(status -> cancelExpired(id, now, deadline));
+                if (Boolean.TRUE.equals(changed)) cancelled++;
+            } catch (BusinessError conflict) {
+                // 独立事务已经回滚，库存冲突交给人工核对，其余到期订单继续处理。
+                log.warn("订单 {} 超时取消未完成，原因 {}", id, conflict.getMessage());
+            }
         }
         return cancelled;
     }
 
-    private OrderTicket lockedOrder(String id) {
-        return orders.lockOrder(id).orElseThrow();
-    }
-
-    public OrderTicket get(String id) {
-        return orders.findById(id).orElseThrow();
+    private boolean cancelExpired(String id, LocalDateTime now, LocalDateTime deadline) {
+        String reason = "卖家确认超时（" + timeoutHours + "小时）";
+        if (orders.cancelPending(id, reason, now, true, deadline) == 0) return false;
+        releaseItem(get(id), "SYSTEM", reason);
+        return true;
     }
 
     @Transactional
-    public Review review(String user, String id, ReviewRequest r) {
-        OrderTicket o = lockedOrder(id);
-        if (o.getStatus() != OrderStatus.COMPLETED) {
-            throw new IllegalArgumentException("order not completed");
-        }
-        if (!o.getBuyerId().equals(user) && !o.getSellerId().equals(user)) {
-            throw new SecurityException("not an order participant");
-        }
-        if (reviews.existsByOrderIdAndReviewerId(id, user)) {
-            throw new IllegalArgumentException("review already submitted");
-        }
-        String expected = o.getBuyerId().equals(user) ? o.getSellerId() : o.getBuyerId();
-        if (!expected.equals(r.revieweeId())) {
-            throw new SecurityException("invalid reviewee");
-        }
-        Review x = new Review();
-        x.setOrderId(id);
-        x.setReviewerId(user);
-        x.setRevieweeId(expected);
-        x.setRating(r.rating());
-        x.setContent(r.content());
-        x.setAnonymous(r.anonymous());
-        return reviews.save(x);
+    public HandoverRecord handover(String user, String id, HandoverRequest request) {
+        OrderTicket order = get(id);
+        requireSeller(user, order);
+        if (order.getStatus() != OrderStatus.PENDING_HANDOVER
+                || handovers.findByOrderId(id).isPresent())
+            throw BusinessError.conflict("订单当前无法登记交付");
+        var method =
+                request.deliveryMethod() == null
+                        ? order.getDeliveryMethod()
+                        : request.deliveryMethod();
+        HandoverRecord record =
+                handovers.saveAndFlush(
+                        new HandoverRecord(
+                                id, request.actualDeliveryTime(), request.deliveryPlace(), method));
+        evidence.attach(id, request.evidenceIds());
+        return record;
     }
 
-    private void changeItem(Item item, ItemStatus next, String actor, String reason) {
-        history.record("ITEM", item.getId(), item.getStatus().name(), next.name(), actor, reason);
-        item.setStatus(next);
+    @Transactional
+    public OrderTicket markPaid(String user, String id) {
+        OrderTicket order = get(id);
+        requireSeller(user, order);
+        if (orders.markPaid(id) == 1) {
+            history.record("OFFLINE_PAYMENT", id, null, "RECORDED", user, "卖家登记线下已收款");
+        } else if (get(id).getStatus() == OrderStatus.CANCELLED) {
+            throw BusinessError.rule("已取消订单不能登记线下收款");
+        }
+        return get(id);
     }
 
-    private void releaseItem(String itemId, String actor, String reason) {
-        Item i = items.findByIdForUpdate(itemId).orElseThrow();
-        if (i.getStatus() == ItemStatus.RESERVED) {
-            changeItem(i, ItemStatus.LISTED, actor, reason);
+    @Transactional
+    public OrderTicket complete(String user, String id) {
+        OrderTicket order = get(id);
+        if (!user.equals(order.getBuyerId())) throw BusinessError.forbidden("只有买家可确认收货");
+        if (orders.complete(id, LocalDateTime.now()) == 0) {
+            OrderTicket current = get(id);
+            if (current.getStatus() == OrderStatus.COMPLETED) return current;
+            throw BusinessError.conflict("当前订单无法确认收货");
         }
-        items.save(i);
+        if (items.transition(order.getItemId(), ItemStatus.RESERVED, ItemStatus.SOLD) != 1)
+            throw BusinessError.conflict("商品已不在预订状态");
+        HandoverRecord delivery =
+                handovers.findByOrderId(id).orElseThrow(() -> BusinessError.conflict("卖家尚未登记交付"));
+        delivery.setBuyerConfirmed(true);
+        history.record("ITEM", order.getItemId(), "RESERVED", "SOLD", user, "买家确认收货");
+        history.record("ORDER", id, "PENDING_HANDOVER", "COMPLETED", user, "买家确认收货");
+        return get(id);
+    }
+
+    @Transactional
+    public Review review(String user, String id, ReviewRequest request) {
+        OrderTicket order = get(id);
+        if (!user.equals(order.getBuyerId()) && !user.equals(order.getSellerId()))
+            throw BusinessError.forbidden("只有交易双方可评价");
+        String target = user.equals(order.getBuyerId()) ? order.getSellerId() : order.getBuyerId();
+        if (request.revieweeId() != null && !target.equals(request.revieweeId()))
+            throw BusinessError.forbidden("评价对象须为交易对方");
+        if (!reviewOpen(order, LocalDateTime.now())) throw BusinessError.conflict("订单尚未完成或评价期限已过");
+        if (reviews.existsByOrderIdAndReviewerId(id, user))
+            throw BusinessError.conflict("已提交过本单评价");
+        Review review = new Review();
+        review.setOrderId(id);
+        review.setReviewerId(user);
+        review.setRevieweeId(target);
+        review.setRating(request.rating());
+        review.setContent(request.content());
+        review.setAnonymous(request.anonymous());
+        return reviews.saveAndFlush(review);
+    }
+
+    private boolean reviewOpen(OrderTicket order, LocalDateTime now) {
+        LocalDateTime completed = order.getCompletedAt();
+        return order.getStatus() == OrderStatus.COMPLETED
+                && completed != null
+                && !now.isBefore(completed)
+                && now.isBefore(completed.plusDays(reviewDays));
+    }
+
+    private void requireSeller(String user, OrderTicket order) {
+        if (!user.equals(order.getSellerId())) throw BusinessError.forbidden("只有卖家可执行此操作");
+    }
+
+    public OrderTicket get(String id) {
+        return orders.findById(id).orElseThrow(() -> BusinessError.missing("订单不存在"));
     }
 }

@@ -1,0 +1,490 @@
+package com.campus.trade;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.http.HttpMethod.*;
+
+import com.campus.trade.domain.*;
+import com.campus.trade.repo.ItemRepository;
+import com.campus.trade.repo.UserRepository;
+import com.campus.trade.security.JwtService;
+import com.campus.trade.service.OrderService;
+import com.fasterxml.jackson.databind.JsonNode;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.*;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("demo")
+class S3OrderTests {
+    @Autowired TestRestTemplate http;
+    @Autowired JwtService jwt;
+    @Autowired UserRepository users;
+    @Autowired ItemRepository items;
+    @Autowired JdbcTemplate db;
+    @Autowired OrderService orderService;
+
+    private record Actor(String id, String token, String studentId) {}
+
+    private Actor actor(String nickname) {
+        String studentId =
+                String.valueOf(ThreadLocalRandom.current().nextLong(100000000000L, 1000000000000L));
+        UserAccount account =
+                new UserAccount(
+                        studentId, nickname, "S3 private name", "Science", "unused", Role.STUDENT);
+        account.setPhone("13912345678");
+        account.setEmail("s3-private@example.edu");
+        users.save(account.markDemoVerified());
+        return new Actor(account.getId(), jwt.token(account), studentId);
+    }
+
+    private String listed(Actor seller) {
+        Item item = new Item();
+        item.setSellerId(seller.id());
+        item.setTitle("S3 textbook");
+        item.setDescription("S3 order fixture");
+        item.setCategoryId("cat-textbook");
+        item.setPrice(new BigDecimal("15.00"));
+        item.setItemCondition(ItemCondition.LIKE_NEW);
+        item.setDeliveryMethod(DeliveryMethod.IN_PERSON);
+        item.setStatus(ItemStatus.LISTED);
+        return items.save(item).getId();
+    }
+
+    private Map<String, String> orderBody(String item) {
+        return Map.of(
+                "itemId",
+                item,
+                "agreedDeliveryTime",
+                LocalDateTime.now().plusDays(2).withNano(0).toString(),
+                "agreedDeliveryPlace",
+                "Library");
+    }
+
+    private ResponseEntity<JsonNode> request(
+            Actor actor, HttpMethod method, String path, String key, Object body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(actor.token());
+        if (key != null) headers.set("Idempotency-Key", key);
+        if (body != null) headers.setContentType(MediaType.APPLICATION_JSON);
+        return http.exchange(
+                "/api/orders" + path, method, new HttpEntity<>(body, headers), JsonNode.class);
+    }
+
+    private JsonNode success(ResponseEntity<JsonNode> result) {
+        assertTrue(result.getStatusCode().is2xxSuccessful(), result::toString);
+        assertNotNull(result.getBody());
+        return result.getBody().required("data");
+    }
+
+    private String key() {
+        return UUID.randomUUID().toString();
+    }
+
+    private int count(String sql, Object... params) {
+        return db.queryForObject(sql, Integer.class, params);
+    }
+
+    private <T> List<T> race(List<Callable<T>> calls) throws Exception {
+        CyclicBarrier start = new CyclicBarrier(calls.size());
+        ExecutorService pool = Executors.newFixedThreadPool(calls.size());
+        try {
+            var futures =
+                    calls.stream()
+                            .map(
+                                    call ->
+                                            pool.submit(
+                                                    () -> {
+                                                        start.await(10, TimeUnit.SECONDS);
+                                                        return call.call();
+                                                    }))
+                            .toList();
+            List<T> responses = new ArrayList<>();
+            for (var future : futures) responses.add(future.get(20, TimeUnit.SECONDS));
+            return responses;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void racingExpiryAndSellerAcceptanceAgreeOnOrderAndStock() throws Exception {
+        Actor seller = actor("Seller");
+        Actor buyer = actor("Buyer");
+        String item = listed(seller);
+        String id =
+                success(request(buyer, POST, "", key(), orderBody(item))).required("id").asText();
+        db.update(
+                "UPDATE order_ticket SET created_at=? WHERE id=?",
+                LocalDateTime.now().minusHours(25),
+                id);
+        List<Integer> results =
+                race(
+                        List.of(
+                                () ->
+                                        request(seller, PUT, "/" + id + "/accept", key(), null)
+                                                .getStatusCode()
+                                                .value(),
+                                () -> orderService.cancelExpired()));
+        int acceptStatus = results.get(0);
+        assertTrue(acceptStatus == 200 || acceptStatus == 409);
+        boolean accepted = acceptStatus == 200;
+        assertEquals(
+                accepted ? "PENDING_HANDOVER" : "CANCELLED",
+                db.queryForObject("SELECT status FROM order_ticket WHERE id=?", String.class, id));
+        assertEquals(
+                accepted ? ItemStatus.RESERVED : ItemStatus.LISTED,
+                items.findById(item).orElseThrow().getStatus());
+        assertEquals(
+                accepted ? 0 : 1,
+                count(
+                        "SELECT COUNT(*) FROM state_transition_log WHERE entity_id=? AND"
+                                + " next_state='LISTED' AND actor_id='SYSTEM'",
+                        item));
+    }
+
+    @Test
+    void cancellationRollsBackWhenReservedStockHasChanged() {
+        Actor seller = actor("Seller");
+        Actor buyer = actor("Buyer");
+        String item = listed(seller);
+        String id =
+                success(request(buyer, POST, "", key(), orderBody(item))).required("id").asText();
+        db.update("UPDATE item SET status='SOLD' WHERE id=?", item);
+        assertEquals(
+                409,
+                request(buyer, PUT, "/" + id + "/cancel", key(), null).getStatusCode().value());
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM order_ticket WHERE id=? AND"
+                                + " status='PENDING_SELLER_CONFIRM' AND cancelled_at IS NULL",
+                        id));
+        assertEquals(ItemStatus.SOLD, items.findById(item).orElseThrow().getStatus());
+        assertEquals(
+                0,
+                count(
+                        "SELECT COUNT(*) FROM state_transition_log WHERE entity_id=? AND"
+                                + " next_state='CANCELLED'",
+                        id));
+    }
+
+    @Test
+    void competingBuyersReserveOnceAndRejectionAllowsAnotherOrder() throws Exception {
+        Actor seller = actor("Seller");
+        Actor first = actor("First");
+        Actor second = actor("Second");
+        String item = listed(seller);
+        var body = orderBody(item);
+        List<ResponseEntity<JsonNode>> results =
+                race(
+                        List.of(
+                                () -> request(first, POST, "", key(), body),
+                                () -> request(second, POST, "", key(), body)));
+        assertEquals(
+                List.of(201, 409),
+                results.stream().map(r -> r.getStatusCode().value()).sorted().toList());
+        int winner = results.get(0).getStatusCode().value() == 201 ? 0 : 1;
+        Actor nextBuyer = winner == 0 ? second : first;
+        String order = success(results.get(winner)).required("id").asText();
+        assertEquals(1, count("SELECT COUNT(*) FROM order_ticket WHERE item_id=?", item));
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM state_transition_log WHERE entity_id=? AND"
+                                + " next_state='RESERVED'",
+                        item));
+        assertEquals(ItemStatus.RESERVED, items.findById(item).orElseThrow().getStatus());
+        var rejected =
+                success(
+                        request(
+                                seller,
+                                PUT,
+                                "/" + order + "/reject",
+                                key(),
+                                Map.of("reason", "Schedule changed")));
+        assertEquals("CANCELLED", rejected.required("status").asText());
+        assertEquals("Schedule changed", rejected.required("cancelReason").asText());
+        assertEquals(ItemStatus.LISTED, items.findById(item).orElseThrow().getStatus());
+        String replacement =
+                success(request(nextBuyer, POST, "", key(), body)).required("id").asText();
+        assertNotEquals(order, replacement);
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM order_ticket WHERE item_id=? AND"
+                                + " status='PENDING_SELLER_CONFIRM'",
+                        item));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "S3_STRESS", matches = "(?i)true")
+    void fiveConcurrentBuyersLeaveOneReservationInEachOfTwentyRounds() throws Exception {
+        Actor seller = actor("StressSeller");
+        List<Actor> buyers = new ArrayList<>();
+        for (int i = 0; i < 5; i++) buyers.add(actor("StressBuyer" + i));
+        for (int round = 1; round <= 20; round++) {
+            String item = listed(seller);
+            var body = orderBody(item);
+            List<Callable<ResponseEntity<JsonNode>>> calls = new ArrayList<>();
+            for (Actor buyer : buyers) calls.add(() -> request(buyer, POST, "", key(), body));
+            var statuses =
+                    race(calls).stream().map(r -> r.getStatusCode().value()).sorted().toList();
+            assertEquals(List.of(201, 409, 409, 409, 409), statuses, "round " + round);
+            assertEquals(1, count("SELECT COUNT(*) FROM order_ticket WHERE item_id=?", item));
+            assertEquals(
+                    1,
+                    count(
+                            "SELECT COUNT(*) FROM state_transition_log WHERE entity_id=? AND"
+                                    + " next_state='RESERVED'",
+                            item));
+            assertEquals(ItemStatus.RESERVED, items.findById(item).orElseThrow().getStatus());
+        }
+    }
+
+    @Test
+    void createReplayIsStableAcrossConcurrentRequestsAndRejectsDifferentPayload() throws Exception {
+        Actor seller = actor("Seller");
+        Actor buyer = actor("Buyer");
+        Actor peer = actor("Peer");
+        String item = listed(seller);
+        String otherItem = listed(seller);
+        var body = orderBody(item);
+        var otherBody = orderBody(otherItem);
+        String shared = key();
+        List<ResponseEntity<JsonNode>> results =
+                race(
+                        List.of(
+                                () -> request(buyer, POST, "", shared, body),
+                                () -> request(buyer, POST, "", shared, body)));
+        assertEquals(results.get(0).getStatusCode(), results.get(1).getStatusCode());
+        assertEquals(201, results.get(0).getStatusCode().value());
+        assertEquals(success(results.get(0)), success(results.get(1)));
+        String id = success(results.get(0)).required("id").asText();
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM order_request WHERE actor_id=? AND request_key=?",
+                        buyer.id(),
+                        shared));
+        success(request(seller, PUT, "/" + id + "/accept", key(), null));
+        var replay = request(buyer, POST, "", shared, body);
+        assertEquals(results.get(0).getStatusCode(), replay.getStatusCode());
+        assertEquals(results.get(0).getBody(), replay.getBody());
+        var changedRemark = new java.util.HashMap<>(body);
+        changedRemark.put("remark", "请周五交付");
+        assertEquals(409, request(buyer, POST, "", shared, changedRemark).getStatusCode().value());
+        assertEquals(409, request(buyer, POST, "", shared, otherBody).getStatusCode().value());
+        assertEquals(ItemStatus.LISTED, items.findById(otherItem).orElseThrow().getStatus());
+        assertEquals(1, count("SELECT COUNT(*) FROM order_ticket WHERE item_id=?", item));
+        assertNotEquals(
+                id, success(request(peer, POST, "", shared, otherBody)).required("id").asText());
+        db.update(
+                "UPDATE order_request SET expires_at=? WHERE actor_id=? AND request_key=?",
+                LocalDateTime.now().minusMinutes(1),
+                buyer.id(),
+                shared);
+        var newBody = orderBody(listed(seller));
+        var fresh = request(buyer, POST, "", shared, newBody);
+        assertEquals(201, fresh.getStatusCode().value());
+        assertNotEquals(id, success(fresh).required("id").asText());
+        assertEquals(fresh.getBody(), request(buyer, POST, "", shared, newBody).getBody());
+    }
+
+    @Test
+    void handoverAndParallelCompletionPersistOnceAndReviewsBelongToParticipants() throws Exception {
+        Actor seller = actor("Seller");
+        Actor buyer = actor("Buyer");
+        Actor outsider = actor("Outsider");
+        String item = listed(seller);
+        String shared = key();
+        String id =
+                success(request(buyer, POST, "", shared, orderBody(item))).required("id").asText();
+        String path = "/" + id;
+        assertEquals(
+                403, request(outsider, PUT, path + "/accept", key(), null).getStatusCode().value());
+        assertEquals(0, success(request(outsider, GET, "", null, null)).size());
+        var meeting =
+                Map.of(
+                        "agreedDeliveryPlace",
+                        "North entrance",
+                        "agreedDeliveryTime",
+                        LocalDateTime.now().plusDays(3).withNano(0).toString());
+        var accepted = success(request(seller, PUT, path + "/accept", key(), meeting));
+        assertEquals("North entrance", accepted.required("agreedDeliveryPlace").asText());
+        assertEquals(
+                LocalDateTime.parse(meeting.get("agreedDeliveryTime")),
+                LocalDateTime.parse(accepted.required("agreedDeliveryTime").asText()));
+        assertTrue(
+                success(request(seller, POST, path + "/paid", key(), null))
+                        .required("paidOffline")
+                        .asBoolean());
+        assertTrue(
+                request(buyer, POST, path + "/confirm", key(), null)
+                        .getStatusCode()
+                        .is4xxClientError());
+        String evidenceId = key();
+        db.update(
+                "INSERT INTO handover_evidence(id,order_id,object_key) VALUES (?,?,?)",
+                evidenceId,
+                id,
+                key());
+        var handover =
+                Map.of(
+                        "actualDeliveryTime",
+                        LocalDateTime.now().minusMinutes(1).withNano(0).toString(),
+                        "deliveryPlace",
+                        "Library",
+                        "evidenceIds",
+                        List.of(evidenceId),
+                        "deliveryMethod",
+                        "IN_PERSON");
+        success(request(seller, POST, path + "/deliveries", key(), handover));
+        assertEquals(
+                403,
+                request(outsider, GET, path + "/evidence", null, null).getStatusCode().value());
+        assertEquals(
+                403, request(seller, POST, path + "/confirm", key(), null).getStatusCode().value());
+        db.update("UPDATE item SET status='LISTED' WHERE id=?", item);
+        assertEquals(
+                409, request(buyer, POST, path + "/confirm", key(), null).getStatusCode().value());
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM order_ticket WHERE id=? AND status='PENDING_HANDOVER'"
+                                + " AND completed_at IS NULL",
+                        id));
+        assertEquals(
+                0,
+                count(
+                        "SELECT COUNT(*) FROM handover_record WHERE order_id=? AND"
+                                + " buyer_confirmed=TRUE",
+                        id));
+        db.update("UPDATE item SET status='RESERVED' WHERE id=?", item);
+        String secondKey = key();
+        List<ResponseEntity<JsonNode>> results =
+                race(
+                        List.of(
+                                () -> request(buyer, POST, path + "/confirm", shared, null),
+                                () -> request(buyer, POST, path + "/confirm", secondKey, null)));
+        for (var result : results)
+            assertEquals("COMPLETED", success(result).required("status").asText());
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM state_transition_log WHERE entity_id=? AND"
+                                + " next_state='COMPLETED'",
+                        id));
+        assertEquals(
+                2,
+                count(
+                        "SELECT COUNT(*) FROM order_request WHERE actor_id=? AND request_key=?",
+                        buyer.id(),
+                        shared));
+        var confirmReplay = request(buyer, POST, path + "/confirm", shared, null);
+        assertEquals(results.get(0).getStatusCode(), confirmReplay.getStatusCode());
+        assertEquals(results.get(0).getBody(), confirmReplay.getBody());
+        assertEquals(
+                409,
+                request(buyer, POST, path + "/confirm", shared, Map.of("changed", true))
+                        .getStatusCode()
+                        .value());
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM handover_record WHERE order_id=? AND"
+                                + " buyer_confirmed=TRUE",
+                        id));
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM state_transition_log WHERE entity_id=? AND"
+                                + " next_state='SOLD'",
+                        item));
+        assertEquals(ItemStatus.SOLD, items.findById(item).orElseThrow().getStatus());
+        var review = Map.of("rating", 5, "content", "Met on time", "anonymous", true);
+        assertEquals(
+                403,
+                request(outsider, POST, path + "/reviews", key(), review).getStatusCode().value());
+        assertEquals(
+                400,
+                request(
+                                buyer,
+                                POST,
+                                path + "/reviews",
+                                key(),
+                                Map.of("rating", 5, "content", "x".repeat(501)))
+                        .getStatusCode()
+                        .value());
+        success(request(buyer, POST, path + "/reviews", key(), review));
+        assertEquals(
+                409,
+                request(buyer, POST, path + "/reviews", key(), review).getStatusCode().value());
+        // Advance this order beyond the review window without changing the machine clock.
+        var completedAt =
+                db.queryForObject(
+                        "SELECT completed_at FROM order_ticket WHERE id=?",
+                        LocalDateTime.class,
+                        id);
+        db.update(
+                "UPDATE order_ticket SET completed_at=? WHERE id=?",
+                LocalDateTime.now().minusDays(8),
+                id);
+        assertTrue(
+                request(seller, POST, path + "/reviews", key(), review)
+                        .getStatusCode()
+                        .is4xxClientError());
+        assertEquals(1, count("SELECT COUNT(*) FROM review WHERE order_id=?", id));
+        db.update("UPDATE order_ticket SET completed_at=? WHERE id=?", completedAt, id);
+        success(request(seller, POST, path + "/reviews", key(), review));
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM review WHERE order_id=? AND reviewer_id=? AND"
+                                + " reviewee_id=?",
+                        id,
+                        buyer.id(),
+                        seller.id()));
+        assertEquals(
+                1,
+                count(
+                        "SELECT COUNT(*) FROM review WHERE order_id=? AND reviewer_id=? AND"
+                                + " reviewee_id=?",
+                        id,
+                        seller.id(),
+                        buyer.id()));
+        for (Actor participant : List.of(seller, buyer)) {
+            String publicItem = listed(participant);
+            JsonNode credit =
+                    success(http.getForEntity("/api/items/" + publicItem, JsonNode.class));
+            assertEquals(1, credit.required("sellerCompletedTrades").intValue());
+            assertEquals(1, credit.required("sellerReviewCount").intValue());
+            assertEquals(5.0, credit.required("sellerAverageRating").doubleValue());
+            assertEquals("[0,0,0,0,1]", credit.required("sellerRatingDistribution").toString());
+        }
+        JsonNode view = success(request(buyer, GET, "", null, null)).required(0);
+        assertTrue(view.required("alreadyReviewed").asBoolean());
+        assertTrue(view.required("handover").required("buyerConfirmed").asBoolean());
+        for (String privateValue :
+                List.of(
+                        seller.studentId(),
+                        "13912345678",
+                        "s3-private@example.edu",
+                        "S3 private name")) {
+            assertFalse(view.toString().contains(privateValue));
+        }
+    }
+}

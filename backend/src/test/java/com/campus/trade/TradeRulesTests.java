@@ -2,6 +2,7 @@ package com.campus.trade;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.campus.trade.domain.*;
+import com.campus.trade.repo.AuditRepository;
 import com.campus.trade.repo.ItemImageRepository;
 import com.campus.trade.repo.ItemRepository;
 import com.campus.trade.repo.OrderRepository;
@@ -62,6 +64,8 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         assertEquals(1, count);
     }
 
+    @Autowired com.campus.trade.repo.ReviewRepository reviews;
+    @Autowired AuditRepository audits;
     @Autowired UserRepository users;
     @Autowired JwtService jwt;
     @Autowired ItemImageRepository images;
@@ -141,6 +145,62 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         return items.save(item);
     }
 
+    @Test
+    void searchUsesStoredDescriptionFiltersAndPriceOrder() throws Exception {
+        Session seller = register("20269810");
+        Item lower = listedItem(seller.userId());
+        Item higher = listedItem(seller.userId());
+        Item draft = listedItem(seller.userId());
+        Review rating = new Review();
+        rating.setRevieweeId(seller.userId());
+        rating.setRating(4);
+        reviews.save(rating);
+        for (Item item : java.util.List.of(lower, higher, draft)) {
+            item.setDescription("S2-SEARCH-FIXTURE");
+        }
+        higher.setPrice(new BigDecimal("36.50"));
+        draft.setStatus(ItemStatus.DRAFT);
+        items.saveAll(java.util.List.of(lower, higher, draft));
+        mvc.perform(get("/api/items").param("q", "s2-search-fixture").param("sort", "priceDesc"))
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].id").value(higher.getId()))
+                .andExpect(jsonPath("$.data[0].sellerReviewCount").value(1))
+                .andExpect(jsonPath("$.data[0].sellerAverageRating").value(4.0));
+        mvc.perform(get("/api/items").param("q", "s2-search-fixture").param("minPrice", "36.50")
+                        .param("maxPrice", "36.50").param("category", "cat-textbook")
+                        .param("condition", "LIKE_NEW").param("delivery", "IN_PERSON"))
+                .andExpect(jsonPath("$.data.length()").value(1));
+        mvc.perform(get("/api/items").param("minPrice", "50").param("maxPrice", "10"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void favoritesSurviveReloadAndHideNonpublicItemDetails() throws Exception {
+        Session seller = register("20269811");
+        Session buyer = register("20269812");
+        Item item = listedItem(seller.userId());
+        String token = "Bearer " + buyer.token();
+        String bookmark = "/api/items/" + item.getId() + "/favorite";
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post(bookmark).header("Authorization", token)).andExpect(status().isOk());
+            mvc.perform(get("/api/me/favorites").header("Authorization", token))
+                    .andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].item.title").value(item.getTitle()));
+        }
+        item.setStatus(ItemStatus.DELISTED);
+        items.save(item);
+        mvc.perform(get("/api/me/favorites").header("Authorization", token))
+                .andExpect(jsonPath("$.data[0].status").value("DELISTED"))
+                .andExpect(jsonPath("$.data[0].item").doesNotExist());
+        mvc.perform(get("/api/items/" + item.getId()).header("Authorization", token))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/me/favorites").header("Authorization", "Bearer " + seller.token()))
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(delete(bookmark).header("Authorization", token)).andExpect(status().isOk());
+        mvc.perform(get("/api/me/favorites").header("Authorization", token))
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
     private String createOrder(Session buyer, String itemId) throws Exception {
         String body =
                 mapper.writeValueAsString(
@@ -154,15 +214,45 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         String response =
                 mvc.perform(
                                 post("/api/orders")
+                                        .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                                         .header("Authorization", "Bearer " + buyer.token())
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(body))
-                        .andExpect(status().isOk())
+                        .andExpect(status().isCreated())
                         .andReturn()
                         .getResponse()
                         .getContentAsString();
         return mapper.readTree(response).path("data").path("id").asText();
     }
+
+    @Test
+    void marketAndOrdersShowStoredPublicProfilesAndApproval() throws Exception {
+        Session seller = register("20269861");
+        Session buyer = register("20269862");
+        Item item = listedItem(seller.userId());
+        mvc.perform(get("/api/items").param("q", item.getTitle()))
+                .andExpect(jsonPath("$.data[0].sellerNickname").value("测试9861"))
+                .andExpect(jsonPath("$.data[0].sellerCollege").value("计算机学院"))
+                .andExpect(jsonPath("$.data[0].studentId").doesNotExist());
+        mvc.perform(get("/api/items/" + item.getId()))
+                .andExpect(jsonPath("$.data.lastApprovedAt").doesNotExist());
+        AuditRecord audit = new AuditRecord();
+        audit.setItemId(item.getId());
+        audit.setAuditorId(seller.userId());
+        audit.setApproved(true);
+        audit.setCreatedAt(LocalDateTime.of(2026, 10, 1, 10, 30));
+        audits.save(audit);
+        mvc.perform(get("/api/items/" + item.getId()))
+                .andExpect(jsonPath("$.data.lastApprovedAt").value("2026-10-01T10:30:00"))
+                .andExpect(jsonPath("$.data.sellerNickname").value("测试9861"));
+        createOrder(buyer, item.getId());
+        mvc.perform(get("/api/orders").header("Authorization", "Bearer " + buyer.token()))
+                .andExpect(jsonPath("$.data[0].buyerNickname").value("测试9862"))
+                .andExpect(jsonPath("$.data[0].sellerNickname").value("测试9861"))
+                .andExpect(jsonPath("$.data[0].agreedDeliveryPlace").value("图书馆一楼"))
+                .andExpect(jsonPath("$.data[0].paidOffline").value(false));
+    }
+
 
     @Test
     void draftIsPrivateAndReviewRequiresAReason() throws Exception {
@@ -264,8 +354,8 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         mvc.perform(
                         post("/api/orders/" + orderId + "/cancel")
                                 .header("Authorization", "Bearer " + buyer.token()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("RULE_VIOLATION"));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STATE_CONFLICT"));
     }
 
     @Test
@@ -331,13 +421,74 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         Item item = listedItem(seller.userId());
         String id = createOrder(buyer, item.getId());
         orderService.sellerConfirm(seller.userId(), id);
-        orderService.handover(
-                seller.userId(),
-                id,
-                new com.campus.trade.api.HandoverRequest(LocalDateTime.now(), "图书馆"));
+        String proof = java.util.UUID.randomUUID().toString();
+        db.update("INSERT INTO handover_evidence(id,order_id,object_key) VALUES (?,?,?)", proof, id, proof);
+        orderService.handover(seller.userId(), id, new com.campus.trade.api.HandoverRequest(
+                LocalDateTime.now(), "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(proof)));
         orderService.complete(buyer.userId(), id);
         orderService.complete(buyer.userId(), id);
         assertTransition(item.getId(), "RESERVED", "SOLD", buyer.userId());
+    }
+
+    @Test
+    void databaseRejectsASecondActiveOrderEvenWithoutTheService() throws Exception {
+        var seller = register("20269704");
+        var buyer = register("20269705");
+        var item = listedItem(seller.userId());
+        createOrder(buyer, item.getId());
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DuplicateKeyException.class,
+                () -> db.update("INSERT INTO order_ticket(id,item_id,status,paid_offline) VALUES (?,?,?,false)",
+                        java.util.UUID.randomUUID().toString(), item.getId(), "PENDING_HANDOVER"));
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="RUN_MINIO_TEST", matches="true")
+    void privateDeliveryImageRoundTrip() throws Exception {
+        var seller = register("20269706");
+        var buyer = register("20269707");
+        String orderId = createOrder(buyer, listedItem(seller.userId()).getId());
+        orderService.sellerConfirm(seller.userId(), orderId);
+        String path = "/api/orders/" + orderId + "/evidence";
+        var bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(4, 4, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", bytes);
+        var image = new org.springframework.mock.web.MockMultipartFile("file", "proof.png", "image/png", bytes.toByteArray());
+        String uploaded = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(path)
+                        .file(image).header("Authorization", "Bearer " + seller.token()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String id = mapper.readTree(uploaded).at("/data/id").asText();
+        mvc.perform(get(path).header("Authorization", "Bearer " + buyer.token()))
+                .andExpect(jsonPath("$.data.length()").value(0));
+        orderService.handover(seller.userId(), orderId, new com.campus.trade.api.HandoverRequest(
+                LocalDateTime.now(), "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(id)));
+        String links = mvc.perform(get(path).header("Authorization", "Bearer " + buyer.token()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(id))
+                .andReturn().getResponse().getContentAsString();
+        var uri = java.net.URI.create(mapper.readTree(links).at("/data/0/url").asText());
+        assertTrue(uri.getQuery().contains("X-Amz-Expires=900"));
+        var client = java.net.http.HttpClient.newHttpClient();
+        var response = client.send(java.net.http.HttpRequest.newBuilder(uri).GET().build(),
+                java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, response.statusCode());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(bytes.toByteArray(), response.body());
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM handover_evidence_view WHERE order_id=? AND actor_id=?",
+                Integer.class, orderId, buyer.userId()));
+    }
+
+    @Test
+    void deliveryEvidenceIsVisibleOnlyToParticipantsAndStaff() throws Exception {
+        var seller = register("20269701");
+        var buyer = register("20269702");
+        var outsider = register("20269703");
+        String orderId = createOrder(buyer, listedItem(seller.userId()).getId());
+        String path = "/api/orders/" + orderId + "/evidence";
+        mvc.perform(get(path).header("Authorization", "Bearer " + buyer.token()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(get(path).header("Authorization", "Bearer " + outsider.token()))
+                .andExpect(status().isForbidden());
+        var photo = new org.springframework.mock.web.MockMultipartFile("file", "test.png", "image/png", new byte[]{1});
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(path)
+                        .file(photo).header("Authorization", "Bearer " + buyer.token()))
+                .andExpect(status().isForbidden());
     }
 
     @Test
