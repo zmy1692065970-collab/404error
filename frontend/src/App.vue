@@ -8,6 +8,7 @@ import MarketEditor from './components/MarketEditor.vue'
 import IdentityPanel from './components/IdentityPanel.vue'
 import ConsultationInbox from './components/ConsultationInbox.vue'
 import OrderActions from './components/OrderActions.vue'
+import SellerItems from './components/SellerItems.vue'
 import OrderAppointment from './components/OrderAppointment.vue'
 import NoticeInbox from './components/NoticeInbox.vue'
 import NotificationCenter from './views/NotificationCenter.vue'
@@ -100,6 +101,7 @@ const pageMeta = computed(
       home: ['发现好物', '在校园里，遇见刚刚好的需要'],
       favorites: ['我的收藏', '喜欢的好物，先替你保管'],
       publish: ['发布闲置', '让物品继续流转，让校园更有温度'],
+      mine: ['我的商品', '管理已发布的商品，处理退货与退款'],
       messages: ['消息中心', '查看交易与审核通知，收发商品咨询'],
       orders: ['我的订单', '每一次交接，都值得被认真记录'],
       profile: ['个人中心', '管理资料、认证与交易记录'],
@@ -139,7 +141,7 @@ function closeOrderDetail() {
 
 function navigate(target) {
   if (
-    ['orders', 'publish', 'admin', 'profile', 'messages', 'favorites'].includes(target) &&
+    ['orders', 'publish', 'admin', 'profile', 'messages', 'favorites', 'mine'].includes(target) &&
     !requireLogin()
   )
     return
@@ -222,6 +224,23 @@ async function buyAgain(order) {
     if (error.status === 404) ElMessage.info('商品已下架或不存在')
     else reportError(error)
   }
+}
+
+// 卖家商品管理页：点“查看”时按公开详情渲染，已下架/冻结的商品没有公开详情。
+async function openOwnItem(id) {
+  try {
+    const detail = await api.getItem(id)
+    openItem(marketItem(detail), detail)
+  } catch (error) {
+    if (error.status === 404) ElMessage.info('该商品当前不在售，无法预览')
+    else reportError(error)
+  }
+}
+
+// 售后处理完成后直接跳到订单详情，卖家可继续确认实物退回或查看交付记录。
+function openOwnOrder(id) {
+  navigate('orders')
+  openOrderDetail({ id })
 }
 
 async function loadFavorites() {
@@ -594,6 +613,13 @@ onMounted(async () => {
           <button :class="{ active: page === 'publish' }" @click="navigate('publish')">
             发布闲置
           </button>
+          <button
+            v-if="user?.role === 'STUDENT'"
+            :class="{ active: page === 'mine' }"
+            @click="navigate('mine')"
+          >
+            我的商品
+          </button>
           <button :class="{ active: page === 'orders' }" @click="navigate('orders')">
             我的订单
           </button>
@@ -882,6 +908,17 @@ onMounted(async () => {
         <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'" />
         <NoticeInbox v-else-if="messageTab === 'records'" :key="user.id" />
         <ConsultationInbox v-else :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
+      </template>
+      <template v-else-if="page === 'mine' && user">
+        <SellerItems
+          :key="user.id"
+          :user="user"
+          :status-names="statusNames"
+          @open-item="openOwnItem"
+          @open-order="openOwnOrder"
+          @open-publish="navigate('publish')"
+          @expired="reportError"
+        />
       </template>
       <template v-else-if="page === 'orders'">
         <section class="orders-card">

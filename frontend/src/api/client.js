@@ -125,6 +125,9 @@ export const api = {
   async listOrders() {
     return request('/orders')
   },
+  async orderCases(orderId) {
+    return request(`/orders/${orderId}/returns`)
+  },
   async orderCommand(userId, path, body) {
     const payload = body == null ? undefined : JSON.stringify(body)
     // 响应丢失时保留同一请求键，避免买家重试产生第二次业务操作。

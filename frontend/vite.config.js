@@ -11,6 +11,9 @@ export default defineConfig({
   server: {
     port: 5173,
     host: '127.0.0.1',
+    // 编辑器/工具常用「临时文件 + 改名」做原子写；Windows 上 Vite 监听到这些中间文件会以
+    // EBUSY 崩溃（保存一次组件就把 dev server 带掉），这里直接忽略点目录与 *.tmp。
+    watch: { ignored: ['**/.*/**', '**/*.tmp'] },
     proxy: {
       '/api': {
         target: new URL(process.env.VITE_API_BASE || '/api', 'http://127.0.0.1:8081').origin,
