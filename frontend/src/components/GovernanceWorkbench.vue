@@ -182,6 +182,15 @@ function loadTab() {
   else loadStats()
 }
 
+async function copyTargetId(report) {
+  try {
+    await navigator.clipboard.writeText(report.reportedItemId || report.reportedUserId)
+    ElMessage.success('已复制对象编号')
+  } catch {
+    ElMessage.warning('请选中编号后手动复制')
+  }
+}
+
 async function openDetail(row) {
   drawer.value = true
   detailLoading.value = true
@@ -403,8 +412,8 @@ onMounted(loadQueue)
         <el-table :data="rows" v-loading="loading" empty-text="暂无举报" style="width: 100%">
           <el-table-column label="对象" min-width="150">
             <template #default="{ row }">
-              <b>{{ typeNames[row.targetType] || row.targetType }}</b>
-              <small class="muted"> · {{ row.targetType === 'ITEM' ? row.reportedItemId : row.reportedUserId }}</small>
+              <b>{{ row.targetType === 'ITEM' ? row.reportedItemTitle || '商品名称未留存' : '用户' }}</b>
+              <small v-if="row.targetType === 'USER'" class="muted"> · {{ row.reportedUserId }}</small>
             </template>
           </el-table-column>
           <el-table-column label="类型" width="110">
@@ -550,7 +559,11 @@ onMounted(loadQueue)
           <el-descriptions :column="1" border size="small">
             <el-descriptions-item label="举报编号">{{ detail.report.id }}</el-descriptions-item>
             <el-descriptions-item label="对象">
-              {{ typeNames[detail.report.targetType] }} · {{ detail.report.targetType === 'ITEM' ? detail.report.reportedItemId : detail.report.reportedUserId }}
+              {{ detail.report.targetType === 'ITEM' ? detail.report.reportedItemTitle || '商品名称未留存' : '用户' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="对象编号">
+              {{ detail.report.reportedItemId || detail.report.reportedUserId }}
+              <el-button link @click="copyTargetId(detail.report)">复制编号</el-button>
             </el-descriptions-item>
             <el-descriptions-item label="举报人">{{ detail.report.reporterId }}</el-descriptions-item>
             <el-descriptions-item label="事实描述">{{ detail.report.description }}</el-descriptions-item>

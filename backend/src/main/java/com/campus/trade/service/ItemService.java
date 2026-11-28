@@ -75,6 +75,16 @@ public class ItemService {
         return result;
     }
 
+    public record MarketPage(List<Item> items, long total, int page, int pageSize) {}
+
+    public MarketPage searchPage(MarketSearch filters, int page, int pageSize) {
+        if (page < 1 || pageSize < 1 || pageSize > 100 || (long) (page - 1) * pageSize > Integer.MAX_VALUE)
+            throw BusinessError.input("页码必须大于零且在有效范围内，每页可显示 1 至 100 件商品");
+        var result = items.findAll(filters.listedItems(), org.springframework.data.domain.PageRequest.of(page - 1, pageSize));
+        addSellerProfiles(result.getContent());
+        return new MarketPage(result.getContent(), result.getTotalElements(), page, pageSize);
+    }
+
     private void addSellerProfiles(List<Item> result) {
         if (result.isEmpty()) return;
         Set<String> ids = new HashSet<>();

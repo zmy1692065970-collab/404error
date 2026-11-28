@@ -32,8 +32,13 @@ public class ItemController {
             @RequestParam(required = false) BigDecimal maxPrice,
             @RequestParam(required = false) ItemCondition condition,
             @RequestParam(required = false) DeliveryMethod delivery,
-            @RequestParam(defaultValue = "newest") String sort) {
-        return ApiResponse.ok(service.search(new MarketSearch(q, category, minPrice, maxPrice, condition, delivery, sort)));
+            @RequestParam(defaultValue = "newest") String sort,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer pageSize) {
+        var filters = new MarketSearch(q, category, minPrice, maxPrice, condition, delivery, sort);
+        // 未指定分页的旧客户端继续读取商品数组。
+        if (page == null && pageSize == null) return ApiResponse.ok(service.search(filters));
+        return ApiResponse.ok(service.searchPage(filters, page == null ? 1 : page, pageSize == null ? 10 : pageSize));
     }
 
     @GetMapping("/items/{id}")

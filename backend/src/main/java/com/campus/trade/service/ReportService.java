@@ -85,6 +85,7 @@ public class ReportService {
 
         String reportedUser;
         String reportedItem = null;
+        String itemTitle = null;
         String targetTitle;
         if (targetType == ReportTarget.ITEM) {
             Item item =
@@ -95,6 +96,7 @@ public class ReportService {
                 throw BusinessError.rule("不能举报自己发布的商品");
             reportedUser = item.getSellerId();
             reportedItem = item.getId();
+            itemTitle = item.getTitle();
             targetTitle = "你发布的商品《" + item.getTitle() + "》";
         } else {
             UserAccount target =
@@ -114,6 +116,7 @@ public class ReportService {
         ticket.setTargetType(targetType);
         ticket.setReportedUserId(reportedUser);
         ticket.setReportedItemId(reportedItem);
+        ticket.setReportedItemTitle(itemTitle);
         ticket.setReportType(reportType.name());
         ticket.setDescription(description);
         ticket.setStatus(ReportStatus.PENDING);
@@ -187,7 +190,7 @@ public class ReportService {
         notifier.notify(
                 ticket.getReporterId(),
                 id,
-                "PENDING",
+                "EVIDENCE_REQUIRED",
                 "请在 " + SUPPLEMENT_DAYS + " 日内补充证据，逾期将驳回。审核员说明：" + text);
         return ticket;
     }
@@ -763,6 +766,9 @@ public class ReportService {
                 ticket.getDescription(),
                 ticket.getResolutionReason(),
                 ticket.getEvidenceDeadline(),
+                ticket.getStatus() == ReportStatus.PENDING
+                        && ticket.getEvidenceDeadline() != null
+                        && !ticket.getEvidenceDeadline().isBefore(LocalDateTime.now()),
                 ticket.getEvidenceRequestReason(),
                 ticket.getCreatedAt(),
                 ticket.getResolvedAt());

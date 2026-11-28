@@ -57,6 +57,34 @@ class ItemLifecycleTests {
         category = categories.save(new Category(key, "测试" + key, 9)).getId();
     }
 
+    @Test
+    void marketPagesCountOnlyMatchingListedItemsAndKeepStableOrder() {
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < 26; i++) {
+            Item item = new Item();
+            item.setCategoryId(category);
+            item.setSellerId(seller);
+            item.setTitle("测试教材");
+            item.setPrice(BigDecimal.TEN);
+            if (i < 25) {
+                item.setStatus(ItemStatus.LISTED);
+                expected.add(item.getId());
+            }
+            items.save(item);
+        }
+        Collections.sort(expected);
+        var filters = new com.campus.trade.service.MarketSearch("教材", category, null, null, null, null, "priceAsc");
+        for (int page = 1; page <= 3; page++) {
+            var result = service.searchPage(filters, page, 10);
+            assertEquals(25, result.total());
+            assertEquals(expected.subList((page - 1) * 10, Math.min(page * 10, 25)),
+                    result.items().stream().map(Item::getId).toList());
+        }
+        assertTrue(service.searchPage(filters, 4, 10).items().isEmpty());
+        assertThrows(BusinessError.class, () -> service.searchPage(filters, 0, 10));
+        assertThrows(BusinessError.class, () -> service.searchPage(filters, 1, 101));
+    }
+
     ItemRequest form(String price) {
         return new ItemRequest(
                 category,
