@@ -1,0 +1,849 @@
+{
+  "timestamp": "20261128-221652",
+  "passed": 21,
+  "failed": 13,
+  "total": 34,
+  "orders": {
+    "A": "ba683dd4-be22-4e8d-b6ac-5c3d06c2925e",
+    "B": "fda8119f-efe7-4171-ad39-5f89e303590a",
+    "C": "8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc",
+    "D_UPHOLD": "fb98c5e2-74c9-4e20-ab9c-5937984b9361",
+    "D_REVOKE": "157df5c4-7413-4ff7-ab02-b5c752a55757"
+  },
+  "checks": [
+    {
+      "name": "A.complete.ok",
+      "passed": false,
+      "detail": {
+        "code": "RULE_VIOLATION",
+        "message": "请提供有效的 Idempotency-Key 请求键（最多 128 位）"
+      }
+    },
+    {
+      "name": "A.item.sold",
+      "passed": false,
+      "detail": "RESERVED"
+    },
+    {
+      "name": "A.notice.buyer.completed",
+      "passed": false,
+      "detail": ""
+    },
+    {
+      "name": "A.notice.seller.completed",
+      "passed": false,
+      "detail": ""
+    },
+    {
+      "name": "A.notice.buyer.completed.after-relay",
+      "passed": false,
+      "detail": ""
+    },
+    {
+      "name": "A.notice.seller.completed.after-relay",
+      "passed": false,
+      "detail": ""
+    },
+    {
+      "name": "B.repeat.idempotent",
+      "passed": false,
+      "detail": {
+        "code": "RULE_VIOLATION",
+        "message": "请提供有效的 Idempotency-Key 请求键（最多 128 位）"
+      }
+    },
+    {
+      "name": "B.repeat.single-transition",
+      "passed": false,
+      "detail": ""
+    },
+    {
+      "name": "B.concurrent.both-200",
+      "passed": false,
+      "detail": [
+        400,
+        400
+      ]
+    },
+    {
+      "name": "B.concurrent.single-transition",
+      "passed": false,
+      "detail": ""
+    },
+    {
+      "name": "B.concurrent.item-sold-once",
+      "passed": false,
+      "detail": ""
+    },
+    {
+      "name": "C.return.returning",
+      "passed": true,
+      "detail": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "id": "8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc",
+          "itemId": "910d2575-7267-4210-8499-cc5cd0c434f0",
+          "alreadyReviewed": false,
+          "buyerId": "d56a74c8-801a-4470-9ce8-36a9b4d1e200",
+          "sellerId": "3b08b7b8-c5ea-446f-a21e-c0e52aebd407",
+          "price": 39.9,
+          "deliveryMethod": "IN_PERSON",
+          "agreedDeliveryTime": "2026-11-29T22:17:00",
+          "agreedDeliveryPlace": "图书馆一楼",
+          "status": "RETURNING",
+          "manualReview": false,
+          "awaitingPhysicalReturn": false,
+          "itemFrozen": false,
+          "paidOffline": false,
+          "createdAt": "2026-11-28T22:17:00.277816"
+        }
+      }
+    },
+    {
+      "name": "C.accept.cancelled",
+      "passed": true,
+      "detail": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "id": "8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc",
+          "itemId": "910d2575-7267-4210-8499-cc5cd0c434f0",
+          "alreadyReviewed": false,
+          "buyerId": "d56a74c8-801a-4470-9ce8-36a9b4d1e200",
+          "sellerId": "3b08b7b8-c5ea-446f-a21e-c0e52aebd407",
+          "price": 39.9,
+          "deliveryMethod": "IN_PERSON",
+          "agreedDeliveryTime": "2026-11-29T22:17:00",
+          "agreedDeliveryPlace": "图书馆一楼",
+          "status": "CANCELLED",
+          "manualReview": false,
+          "awaitingPhysicalReturn": false,
+          "itemFrozen": false,
+          "paidOffline": false,
+          "cancelReason": "同意退货",
+          "createdAt": "2026-11-28T22:17:00.277816",
+          "cancelledAt": "2026-11-28T22:17:00.3610641"
+        }
+      }
+    },
+    {
+      "name": "C.hidden.not-listed",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "C.hidden.detail-404",
+      "passed": true,
+      "detail": 404
+    },
+    {
+      "name": "C.hidden.db-hold",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "C.actions.seller-receive",
+      "passed": true,
+      "detail": [
+        "RECEIVE_RETURN"
+      ]
+    },
+    {
+      "name": "C.actions.buyer-none",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "name": "E.receive.ok",
+      "passed": true,
+      "detail": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "id": "8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc",
+          "itemId": "910d2575-7267-4210-8499-cc5cd0c434f0",
+          "alreadyReviewed": false,
+          "buyerId": "d56a74c8-801a-4470-9ce8-36a9b4d1e200",
+          "sellerId": "3b08b7b8-c5ea-446f-a21e-c0e52aebd407",
+          "price": 39.9,
+          "deliveryMethod": "IN_PERSON",
+          "agreedDeliveryTime": "2026-11-29T22:17:00",
+          "agreedDeliveryPlace": "图书馆一楼",
+          "status": "CANCELLED",
+          "manualReview": false,
+          "awaitingPhysicalReturn": false,
+          "itemFrozen": false,
+          "paidOffline": false,
+          "cancelReason": "同意退货",
+          "createdAt": "2026-11-28T22:17:00.277816",
+          "cancelledAt": "2026-11-28T22:17:00.361064"
+        }
+      }
+    },
+    {
+      "name": "E.item.relisted",
+      "passed": true,
+      "detail": "LISTED"
+    },
+    {
+      "name": "E.visible.again",
+      "passed": false,
+      "detail": [
+        false,
+        200
+      ]
+    },
+    {
+      "name": "E.receive.twice-409",
+      "passed": true,
+      "detail": 409
+    },
+    {
+      "name": "D.refuse.disputed",
+      "passed": true,
+      "detail": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "id": "fb98c5e2-74c9-4e20-ab9c-5937984b9361",
+          "itemId": "f57ee5df-906e-4bd8-87bf-65a97c94be3c",
+          "alreadyReviewed": false,
+          "buyerId": "d56a74c8-801a-4470-9ce8-36a9b4d1e200",
+          "sellerId": "3b08b7b8-c5ea-446f-a21e-c0e52aebd407",
+          "price": 39.9,
+          "deliveryMethod": "IN_PERSON",
+          "agreedDeliveryTime": "2026-11-29T22:17:00",
+          "agreedDeliveryPlace": "图书馆一楼",
+          "status": "DISPUTED",
+          "manualReview": false,
+          "awaitingPhysicalReturn": false,
+          "itemFrozen": false,
+          "paidOffline": false,
+          "createdAt": "2026-11-28T22:17:00.849235"
+        }
+      }
+    },
+    {
+      "name": "D.admin.disputes-listed",
+      "passed": true,
+      "detail": {
+        "code": 0,
+        "message": "ok",
+        "data": [
+          {
+            "orderId": "fb98c5e2-74c9-4e20-ab9c-5937984b9361",
+            "itemTitle": "售后验收D-20261128-221652",
+            "buyerReason": "商品有划痕，申请退货",
+            "sellerResponse": "交付时完好，不同意退货",
+            "openedAt": "2026-11-28T22:17:00.968075"
+          }
+        ]
+      }
+    },
+    {
+      "name": "D.uphold.completed",
+      "passed": true,
+      "detail": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "id": "fb98c5e2-74c9-4e20-ab9c-5937984b9361",
+          "itemId": "f57ee5df-906e-4bd8-87bf-65a97c94be3c",
+          "alreadyReviewed": false,
+          "buyerId": "d56a74c8-801a-4470-9ce8-36a9b4d1e200",
+          "sellerId": "3b08b7b8-c5ea-446f-a21e-c0e52aebd407",
+          "price": 39.9,
+          "deliveryMethod": "IN_PERSON",
+          "agreedDeliveryTime": "2026-11-29T22:17:00",
+          "agreedDeliveryPlace": "图书馆一楼",
+          "status": "COMPLETED",
+          "manualReview": false,
+          "awaitingPhysicalReturn": false,
+          "itemFrozen": false,
+          "paidOffline": false,
+          "createdAt": "2026-11-28T22:17:00.849235",
+          "completedAt": "2026-11-28T22:17:01.0090399"
+        }
+      }
+    },
+    {
+      "name": "D.uphold.item-sold",
+      "passed": true,
+      "detail": "SOLD"
+    },
+    {
+      "name": "D.revoke.cancelled",
+      "passed": true,
+      "detail": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "id": "157df5c4-7413-4ff7-ab02-b5c752a55757",
+          "itemId": "dc05f14f-6994-4330-9a30-57fd803c9740",
+          "alreadyReviewed": false,
+          "buyerId": "d56a74c8-801a-4470-9ce8-36a9b4d1e200",
+          "sellerId": "3b08b7b8-c5ea-446f-a21e-c0e52aebd407",
+          "price": 39.9,
+          "deliveryMethod": "IN_PERSON",
+          "agreedDeliveryTime": "2026-11-29T22:17:01",
+          "agreedDeliveryPlace": "图书馆一楼",
+          "status": "CANCELLED",
+          "manualReview": false,
+          "awaitingPhysicalReturn": false,
+          "itemFrozen": false,
+          "paidOffline": false,
+          "cancelReason": "确有描述不符，支持退货",
+          "createdAt": "2026-11-28T22:17:01.290188",
+          "cancelledAt": "2026-11-28T22:17:01.4560522"
+        }
+      }
+    },
+    {
+      "name": "D.revoke.hold",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "D.revoke.complete-blocked",
+      "passed": false,
+      "detail": 400
+    },
+    {
+      "name": "D.revoke.receive-relisted",
+      "passed": true,
+      "detail": "LISTED"
+    },
+    {
+      "name": "F.C-after-receive.status-same",
+      "passed": true,
+      "detail": [
+        "CANCELLED",
+        "CANCELLED"
+      ]
+    },
+    {
+      "name": "F.C-after-receive.awaiting-same",
+      "passed": true,
+      "detail": [
+        false,
+        false
+      ]
+    },
+    {
+      "name": "F.D-after-uphold.status-same",
+      "passed": true,
+      "detail": [
+        "COMPLETED",
+        "COMPLETED"
+      ]
+    },
+    {
+      "name": "F.D-after-uphold.awaiting-same",
+      "passed": true,
+      "detail": [
+        false,
+        false
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "name": "POST /api/auth/login",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/auth/login",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/auth/login",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/auth/login",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/auth/login",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/items",
+      "method": "POST",
+      "path": "/api/items",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/items/5be4e001-bf2a-42ce-9490-edb4e7e101d8/submit",
+      "method": "POST",
+      "path": "/api/items/5be4e001-bf2a-42ce-9490-edb4e7e101d8/submit",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/5be4e001-bf2a-42ce-9490-edb4e7e101d8/claim",
+      "method": "PUT",
+      "path": "/api/review-queue/5be4e001-bf2a-42ce-9490-edb4e7e101d8/claim",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/5be4e001-bf2a-42ce-9490-edb4e7e101d8/approve",
+      "method": "PUT",
+      "path": "/api/review-queue/5be4e001-bf2a-42ce-9490-edb4e7e101d8/approve",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders",
+      "method": "POST",
+      "path": "/api/orders",
+      "status": 201,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/ba683dd4-be22-4e8d-b6ac-5c3d06c2925e/seller-confirm",
+      "method": "POST",
+      "path": "/api/orders/ba683dd4-be22-4e8d-b6ac-5c3d06c2925e/seller-confirm",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/ba683dd4-be22-4e8d-b6ac-5c3d06c2925e/handover",
+      "method": "POST",
+      "path": "/api/orders/ba683dd4-be22-4e8d-b6ac-5c3d06c2925e/handover",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/ba683dd4-be22-4e8d-b6ac-5c3d06c2925e/complete",
+      "method": "POST",
+      "path": "/api/orders/ba683dd4-be22-4e8d-b6ac-5c3d06c2925e/complete",
+      "status": 400,
+      "message": "请提供有效的 Idempotency-Key 请求键（最多 128 位）"
+    },
+    {
+      "name": "GET /api/notifications?page=1",
+      "method": "GET",
+      "path": "/api/notifications?page=1",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "GET /api/notifications?page=1",
+      "method": "GET",
+      "path": "/api/notifications?page=1",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "GET /api/notifications?page=1",
+      "method": "GET",
+      "path": "/api/notifications?page=1",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "GET /api/notifications?page=1",
+      "method": "GET",
+      "path": "/api/notifications?page=1",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/ba683dd4-be22-4e8d-b6ac-5c3d06c2925e/complete",
+      "method": "POST",
+      "path": "/api/orders/ba683dd4-be22-4e8d-b6ac-5c3d06c2925e/complete",
+      "status": 400,
+      "message": "请提供有效的 Idempotency-Key 请求键（最多 128 位）"
+    },
+    {
+      "name": "POST /api/items",
+      "method": "POST",
+      "path": "/api/items",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/items/8dfcc11c-eca7-40bb-a792-08d6a6cbc9ad/submit",
+      "method": "POST",
+      "path": "/api/items/8dfcc11c-eca7-40bb-a792-08d6a6cbc9ad/submit",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/8dfcc11c-eca7-40bb-a792-08d6a6cbc9ad/claim",
+      "method": "PUT",
+      "path": "/api/review-queue/8dfcc11c-eca7-40bb-a792-08d6a6cbc9ad/claim",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/8dfcc11c-eca7-40bb-a792-08d6a6cbc9ad/approve",
+      "method": "PUT",
+      "path": "/api/review-queue/8dfcc11c-eca7-40bb-a792-08d6a6cbc9ad/approve",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders",
+      "method": "POST",
+      "path": "/api/orders",
+      "status": 201,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/fda8119f-efe7-4171-ad39-5f89e303590a/seller-confirm",
+      "method": "POST",
+      "path": "/api/orders/fda8119f-efe7-4171-ad39-5f89e303590a/seller-confirm",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/fda8119f-efe7-4171-ad39-5f89e303590a/handover",
+      "method": "POST",
+      "path": "/api/orders/fda8119f-efe7-4171-ad39-5f89e303590a/handover",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/fda8119f-efe7-4171-ad39-5f89e303590a/complete",
+      "method": "POST",
+      "path": "/api/orders/fda8119f-efe7-4171-ad39-5f89e303590a/complete",
+      "status": 400,
+      "message": "请提供有效的 Idempotency-Key 请求键（最多 128 位）"
+    },
+    {
+      "name": "POST /api/orders/fda8119f-efe7-4171-ad39-5f89e303590a/complete",
+      "method": "POST",
+      "path": "/api/orders/fda8119f-efe7-4171-ad39-5f89e303590a/complete",
+      "status": 400,
+      "message": "请提供有效的 Idempotency-Key 请求键（最多 128 位）"
+    },
+    {
+      "name": "POST /api/items",
+      "method": "POST",
+      "path": "/api/items",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/items/910d2575-7267-4210-8499-cc5cd0c434f0/submit",
+      "method": "POST",
+      "path": "/api/items/910d2575-7267-4210-8499-cc5cd0c434f0/submit",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/910d2575-7267-4210-8499-cc5cd0c434f0/claim",
+      "method": "PUT",
+      "path": "/api/review-queue/910d2575-7267-4210-8499-cc5cd0c434f0/claim",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/910d2575-7267-4210-8499-cc5cd0c434f0/approve",
+      "method": "PUT",
+      "path": "/api/review-queue/910d2575-7267-4210-8499-cc5cd0c434f0/approve",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders",
+      "method": "POST",
+      "path": "/api/orders",
+      "status": 201,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/seller-confirm",
+      "method": "POST",
+      "path": "/api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/seller-confirm",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/handover",
+      "method": "POST",
+      "path": "/api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/handover",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/returns",
+      "method": "POST",
+      "path": "/api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/returns",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/returns/accept",
+      "method": "POST",
+      "path": "/api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/returns/accept",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "list items",
+      "method": "GET",
+      "path": "/api/items?page=1&size=50",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "item detail",
+      "method": "GET",
+      "path": "/api/items/910d2575-7267-4210-8499-cc5cd0c434f0",
+      "status": 404,
+      "message": "商品不存在或已下架"
+    },
+    {
+      "name": "view seller",
+      "method": "GET",
+      "path": "/api/orders",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "view buyer",
+      "method": "GET",
+      "path": "/api/orders",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/returns/receive",
+      "method": "POST",
+      "path": "/api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/returns/receive",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "list items",
+      "method": "GET",
+      "path": "/api/items?page=1&size=50",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "item detail",
+      "method": "GET",
+      "path": "/api/items/910d2575-7267-4210-8499-cc5cd0c434f0",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/returns/receive",
+      "method": "POST",
+      "path": "/api/orders/8263e547-16a1-4c37-ad5b-0ae9cdb9a0bc/returns/receive",
+      "status": 409,
+      "message": "没有待确认退回的商品"
+    },
+    {
+      "name": "POST /api/items",
+      "method": "POST",
+      "path": "/api/items",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/items/f57ee5df-906e-4bd8-87bf-65a97c94be3c/submit",
+      "method": "POST",
+      "path": "/api/items/f57ee5df-906e-4bd8-87bf-65a97c94be3c/submit",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/f57ee5df-906e-4bd8-87bf-65a97c94be3c/claim",
+      "method": "PUT",
+      "path": "/api/review-queue/f57ee5df-906e-4bd8-87bf-65a97c94be3c/claim",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/f57ee5df-906e-4bd8-87bf-65a97c94be3c/approve",
+      "method": "PUT",
+      "path": "/api/review-queue/f57ee5df-906e-4bd8-87bf-65a97c94be3c/approve",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders",
+      "method": "POST",
+      "path": "/api/orders",
+      "status": 201,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/fb98c5e2-74c9-4e20-ab9c-5937984b9361/seller-confirm",
+      "method": "POST",
+      "path": "/api/orders/fb98c5e2-74c9-4e20-ab9c-5937984b9361/seller-confirm",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/fb98c5e2-74c9-4e20-ab9c-5937984b9361/handover",
+      "method": "POST",
+      "path": "/api/orders/fb98c5e2-74c9-4e20-ab9c-5937984b9361/handover",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/fb98c5e2-74c9-4e20-ab9c-5937984b9361/returns",
+      "method": "POST",
+      "path": "/api/orders/fb98c5e2-74c9-4e20-ab9c-5937984b9361/returns",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/fb98c5e2-74c9-4e20-ab9c-5937984b9361/returns/refuse",
+      "method": "POST",
+      "path": "/api/orders/fb98c5e2-74c9-4e20-ab9c-5937984b9361/returns/refuse",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "GET /api/admin/disputes",
+      "method": "GET",
+      "path": "/api/admin/disputes",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/admin/disputes/fb98c5e2-74c9-4e20-ab9c-5937984b9361/decision",
+      "method": "POST",
+      "path": "/api/admin/disputes/fb98c5e2-74c9-4e20-ab9c-5937984b9361/decision",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/items",
+      "method": "POST",
+      "path": "/api/items",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/items/dc05f14f-6994-4330-9a30-57fd803c9740/submit",
+      "method": "POST",
+      "path": "/api/items/dc05f14f-6994-4330-9a30-57fd803c9740/submit",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/dc05f14f-6994-4330-9a30-57fd803c9740/claim",
+      "method": "PUT",
+      "path": "/api/review-queue/dc05f14f-6994-4330-9a30-57fd803c9740/claim",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "PUT /api/review-queue/dc05f14f-6994-4330-9a30-57fd803c9740/approve",
+      "method": "PUT",
+      "path": "/api/review-queue/dc05f14f-6994-4330-9a30-57fd803c9740/approve",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders",
+      "method": "POST",
+      "path": "/api/orders",
+      "status": 201,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/seller-confirm",
+      "method": "POST",
+      "path": "/api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/seller-confirm",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/handover",
+      "method": "POST",
+      "path": "/api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/handover",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/returns",
+      "method": "POST",
+      "path": "/api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/returns",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/returns/refuse",
+      "method": "POST",
+      "path": "/api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/returns/refuse",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/admin/disputes/157df5c4-7413-4ff7-ab02-b5c752a55757/decision",
+      "method": "POST",
+      "path": "/api/admin/disputes/157df5c4-7413-4ff7-ab02-b5c752a55757/decision",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "POST /api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/complete",
+      "method": "POST",
+      "path": "/api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/complete",
+      "status": 400,
+      "message": "请提供有效的 Idempotency-Key 请求键（最多 128 位）"
+    },
+    {
+      "name": "POST /api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/returns/receive",
+      "method": "POST",
+      "path": "/api/orders/157df5c4-7413-4ff7-ab02-b5c752a55757/returns/receive",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "view buyer C-after-receive",
+      "method": "GET",
+      "path": "/api/orders",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "view seller C-after-receive",
+      "method": "GET",
+      "path": "/api/orders",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "view buyer D-after-uphold",
+      "method": "GET",
+      "path": "/api/orders",
+      "status": 200,
+      "message": "ok"
+    },
+    {
+      "name": "view seller D-after-uphold",
+      "method": "GET",
+      "path": "/api/orders",
+      "status": 200,
+      "message": "ok"
+    }
+  ]
+}

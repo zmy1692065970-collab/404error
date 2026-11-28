@@ -37,6 +37,7 @@ class S3OrderTests {
     @Autowired JdbcTemplate db;
     @Autowired OrderService orderService;
     @Autowired com.campus.trade.notify.StateChangeScannerJob scanner;
+    @Autowired com.campus.trade.notify.OutboxRelayJob relay;
 
     private record Actor(String id, String token, String studentId) {}
 
@@ -184,6 +185,50 @@ class S3OrderTests {
         assertEquals(403,request(buyer,POST,path+"/returns/receive",null,null).getStatusCode().value());
         success(request(seller,POST,path+"/returns/receive",null,null));
         assertEquals(ItemStatus.LISTED,items.findById(item).orElseThrow().getStatus());
+    }
+
+    @Test
+    void afterSalesTransitionsEmitOneNotificationPerPartyWithTransitionCodes() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer");
+        String item = listed(seller), id = acceptedOrder(seller, buyer, item), path = "/" + id;
+        delivered(id);
+
+        success(request(buyer, POST, path + "/returns", null, Map.of("reason", "封面破损")));
+        assertEquals(1, notices("RETURN_REQUESTED", "SMO-01-ST-21", seller.id()));
+        assertEquals(0, notices("RETURN_REQUESTED", "SMO-01-ST-21", buyer.id()));
+
+        success(request(seller, POST, path + "/returns/accept", null, Map.of("reason", "同意退货")));
+        assertEquals(1, notices("ORDER_CANCELLED", "SMO-01-ST-22", buyer.id()));
+        assertEquals(1, notices("ORDER_CANCELLED", "SMO-01-ST-22", seller.id()));
+
+        success(request(seller, POST, path + "/returns/receive", null, null));
+        assertEquals(1, notices("PHYSICAL_RETURN_RECEIVED", null, buyer.id()));
+        // 确认实物退回是卖家自己的动作，不再给自己发通知
+        assertEquals(0, notices("PHYSICAL_RETURN_RECEIVED", null, seller.id()));
+
+        // 拒绝退货 → 纠纷，双方各一条，且只有一条（去重键保证重复扫描不重投）
+        String disputed = listed(seller), disputedPath = "/" + acceptedOrder(seller, buyer, disputed);
+        delivered(disputedPath.substring(1));
+        success(request(buyer, POST, disputedPath + "/returns", null, Map.of("reason", "有划痕")));
+        success(request(seller, POST, disputedPath + "/returns/refuse", null, Map.of("reason", "交付时完好")));
+        assertEquals(1, notices("DISPUTE_OPENED", "SMO-01-ST-23", buyer.id()));
+        assertEquals(1, notices("DISPUTE_OPENED", "SMO-01-ST-23", seller.id()));
+
+        // 中继投递后，通知收件箱可见（异步链路的终点）
+        relay.runRelayNow();
+        assertTrue(count(
+                "SELECT COUNT(*) FROM notification WHERE template_code='PHYSICAL_RETURN_RECEIVED' AND recipient_id=?",
+                buyer.id()) >= 1);
+        assertTrue(count(
+                "SELECT COUNT(*) FROM notification WHERE template_code='DISPUTE_OPENED' AND recipient_id=?",
+                seller.id()) >= 1);
+    }
+
+    private int notices(String eventType, String transitionCode, String recipient) {
+        if (transitionCode == null) {
+            return count("SELECT COUNT(*) FROM event_outbox WHERE event_type=? AND recipient_id=?", eventType, recipient);
+        }
+        return count("SELECT COUNT(*) FROM event_outbox WHERE event_type=? AND transition_code=? AND recipient_id=?", eventType, transitionCode, recipient);
     }
 
     @Test
