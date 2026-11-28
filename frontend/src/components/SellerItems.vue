@@ -6,7 +6,7 @@ import ItemPhotos from './ItemPhotos.vue'
 import { conditions, deliveryMethods } from '../data/tradeLabels'
 
 const props = defineProps({ user: Object, statusNames: Object })
-const emit = defineEmits(['open-item', 'open-order', 'expired'])
+const emit = defineEmits(['open-item', 'open-order', 'open-orders', 'open-publish', 'edit-item', 'expired'])
 
 const items = ref([])
 const orders = ref([])
@@ -42,7 +42,6 @@ const groups = {
   OFFLINE: ['DRAFT', 'REJECTED', 'DELISTED'],
   FROZEN: ['FROZEN'],
 }
-const editable = ['DRAFT', 'REJECTED', 'LISTED', 'DELISTED']
 const returnActions = ['ACCEPT_RETURN', 'REFUSE_RETURN', 'RECEIVE_RETURN']
 const actionNames = {
   ACCEPT_RETURN: '同意退货',
@@ -141,10 +140,20 @@ async function load() {
 onMounted(load)
 
 function canEdit(row) {
-  return editable.includes(row.status)
+  // 在售商品只在这里快捷改价；草稿与已下架统一去「发布闲置」页编辑，那里能补传照片再提交审核。
+  return row.status === 'LISTED'
 }
-function canSubmit(row) {
-  return ['DRAFT', 'REJECTED', 'DELISTED'].includes(row.status)
+function editAction(row) {
+  if (canEdit(row)) {
+    openEdit(row)
+    return
+  }
+  emit('edit-item', row.id)
+}
+function openOrderFor(row) {
+  const order = orders.value.find((item) => item.itemId === row.id && item.sellerId === props.user?.id)
+  if (order) emit('open-order', order.id)
+  else emit('open-orders')
 }
 function openEdit(row) {
   editTarget.value = row
@@ -204,14 +213,8 @@ async function command(row, path, message) {
     busy.value = false
   }
 }
-async function submitReview(row) {
-  await command(row, 'submit', '已提交审核，等待审核员处理')
-}
 async function offShelf(row) {
   await command(row, 'off-shelf', '商品已下架')
-}
-async function onShelf(row) {
-  await command(row, 'on-shelf', '已重新提交审核，通过后恢复在售')
 }
 
 async function handleReturn(order, action) {
@@ -356,11 +359,9 @@ async function handleReturn(order, action) {
         <el-table-column label="操作" width="250">
           <template #default="{ row }">
             <el-button v-if="row.status === 'LISTED'" link type="primary" :disabled="busy" @click="offShelf(row)">下架</el-button>
-            <el-button v-if="row.status === 'DELISTED'" link type="primary" :disabled="busy" @click="onShelf(row)">重新上架</el-button>
-            <el-button v-if="canSubmit(row)" link type="primary" :disabled="busy" @click="submitReview(row)">提交审核</el-button>
-            <el-button v-if="canEdit(row)" link type="primary" :disabled="busy" @click="openEdit(row)">编辑</el-button>
+            <el-button v-if="canEdit(row) || ['DRAFT', 'REJECTED', 'DELISTED'].includes(row.status)" link type="primary" :disabled="busy" @click="editAction(row)">编辑</el-button>
             <el-button v-if="['LISTED', 'RESERVED'].includes(row.status)" link @click="emit('open-item', row.id)">查看</el-button>
-            <el-button v-if="['RESERVED', 'SOLD'].includes(row.status)" link @click="emit('open-orders')">订单</el-button>
+            <el-button v-if="['RESERVED', 'SOLD'].includes(row.status)" link @click="openOrderFor(row)">订单</el-button>
           </template>
         </el-table-column>
       </el-table>

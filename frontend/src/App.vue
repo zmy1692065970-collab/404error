@@ -41,6 +41,12 @@ const canAudit = computed(() => user.value?.role === 'AUDITOR')
 const canGovern = computed(() => ['ADMIN', 'AUDITOR'].includes(user.value?.role))
 const showReport = ref(false)
 const reportItem = ref(null)
+// 「我的商品」里点编辑时带上商品 id，发布页据此预载该商品，可补图后再提交审核。
+const publishEditId = ref('')
+
+function openEditItem(id) {
+  navigate('publish', { editId: id })
+}
 
 function openReport(item) {
   if (!requireLogin()) return
@@ -95,8 +101,12 @@ const form = ref({
   college: '',
 })
 
-const pageMeta = computed(
-  () =>
+const pageMeta = computed(() => {
+  // 从「我的商品」进来编辑时，标题跟着变成「编辑商品」，避免与发布新商品混淆。
+  if (page.value === 'publish' && publishEditId.value) {
+    return ['编辑商品', '补全信息与照片后重新提交审核']
+  }
+  return (
     ({
       home: ['发现好物', '在校园里，遇见刚刚好的需要'],
       favorites: ['我的收藏', '喜欢的好物，先替你保管'],
@@ -106,8 +116,9 @@ const pageMeta = computed(
       orders: ['我的订单', '每一次交接，都值得被认真记录'],
       profile: ['个人中心', '管理资料、认证与交易记录'],
       admin: ['治理工作台', '审核商品、受理举报，共同维护校园交易秩序'],
-    })[page.value] || ['拾光校园', '让闲置找到下一位主人'],
-)
+    })[page.value] || ['拾光校园', '让闲置找到下一位主人']
+  )
+})
 
 const isCompletedOrder = order => order.status === 'COMPLETED'
 const pendingOrders = computed(() => orders.value.filter((order) => order.status === 'PENDING_HANDOVER'))
@@ -139,13 +150,14 @@ function closeOrderDetail() {
   if (page.value === 'orders') rememberOrders()
 }
 
-function navigate(target) {
+function navigate(target, options) {
   if (
     ['orders', 'publish', 'admin', 'profile', 'messages', 'favorites', 'mine'].includes(target) &&
     !requireLogin()
   )
     return
   if (target === 'admin' && !canGovern.value) return
+  publishEditId.value = target === 'publish' ? options?.editId || '' : ''
   buying.value = false
   if (target === 'orders') rememberOrders()
   else sessionStorage.removeItem('campus-order-page')
@@ -897,6 +909,7 @@ onMounted(async () => {
         :user="user"
         :categories="categoryRows"
         :status-names="statusNames"
+        :edit-item-id="publishEditId"
         @profile="navigate('profile')"
       />
       <template v-else-if="page === 'messages' && user">
@@ -916,7 +929,9 @@ onMounted(async () => {
           :status-names="statusNames"
           @open-item="openOwnItem"
           @open-order="openOwnOrder"
+          @open-orders="navigate('orders')"
           @open-publish="navigate('publish')"
+          @edit-item="openEditItem"
           @expired="reportError"
         />
       </template>

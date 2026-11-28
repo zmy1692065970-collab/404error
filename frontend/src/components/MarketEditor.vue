@@ -1,10 +1,17 @@
 <script setup>
 import { conditions } from '../data/tradeLabels'
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, watch, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../api/client'
 
-const props = defineProps({ user: Object, categories: Array, statusNames: Object })
+const props = defineProps({
+  user: Object,
+  categories: Array,
+  statusNames: Object,
+  // 从「我的商品」点编辑时传入商品 id，进入本页直接载入该商品（含已有照片），
+  // 这样草稿与已下架的商品可以在发布页补图后再提交审核。
+  editItemId: { type: String, default: '' },
+})
 const emit = defineEmits(['profile'])
 const verified = computed(
   () =>
@@ -62,6 +69,29 @@ async function run(action = null) {
     busy.value = false
   }
 }
+async function loadForEdit(itemId) {
+  await run(async () => {
+    reset()
+    const mine = await api.myItems()
+    rows.value = Array.isArray(mine) ? mine : []
+    const row = rows.value.find((entry) => entry.id === itemId)
+    if (!row) {
+      warning.value = '没有找到这件商品，可能已被删除'
+      return
+    }
+    id.value = row.id
+    draft.value = Object.fromEntries(
+      Object.keys(blank()).map((key) => [key, row[key] ?? blank()[key]]),
+    )
+    images.value = await api.request(path(row.id) + '/images')
+  })
+}
+watch(
+  () => props.editItemId,
+  (value) => {
+    if (value) loadForEdit(value)
+  },
+)
 function edit(row) {
   run(async () => {
     reset()
@@ -126,7 +156,10 @@ function changeShelf(row) {
     reset()
   })
 }
-onMounted(() => run())
+onMounted(() => {
+  if (props.editItemId) loadForEdit(props.editItemId)
+  else run()
+})
 </script>
 <template>
   <section class="form-card">
