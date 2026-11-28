@@ -58,6 +58,8 @@ function selectPeriod(days) {
   loadStats()
 }
 
+const evidenceRequestDialog = ref(false)
+const evidenceReason = ref('')
 const dismissDialog = ref(false)
 const dismissForm = reactive({ reason: '' })
 const suggestDialog = ref(false)
@@ -225,13 +227,25 @@ async function claim(row) {
   }
 }
 
-async function requestEvidence(row) {
+function openEvidenceRequest(row) {
+  currentRow.value = row
+  evidenceReason.value = ''
+  evidenceRequestDialog.value = true
+}
+
+async function requestEvidence() {
+  const reason = evidenceReason.value.trim()
+  if (!reason || submitting.value) return
+  submitting.value = true
   try {
-    await api.requestReportEvidence(row.id)
-    ElMessage.success('已退回补充材料，举报人会在站内信收到截止时间')
+    await api.requestReportEvidence(currentRow.value.id, reason)
+    evidenceRequestDialog.value = false
+    ElMessage.success('已通知举报人补充指定证据')
     await loadQueue()
   } catch (exception) {
     ElMessage.error(exception.message)
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -365,17 +379,14 @@ onMounted(loadQueue)
 </script>
 
 <template>
-  <div class="governance">
-    <div class="split-title">
+  <div class="governance workbench-panel">
+    <header class="workbench-heading">
       <div>
-        <span class="eyebrow">GOVERNANCE</span>
-        <h2>举报与处置工作台</h2>
+        <h2>举报与处置</h2>
+        <p>{{ isAdmin ? '查看核实意见，决定处置方式并跟进申诉。' : '领取举报，核实证据并向管理员提交处理建议。' }}</p>
       </div>
       <el-button :loading="loading" @click="loadTab">刷新</el-button>
-    </div>
-    <p class="muted">
-      审核员领取并核实、给出建议；管理员决定处置与申诉复核。同一处置仅可申诉一次，复核人不得为原执行人。
-    </p>
+    </header>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
 
     <el-tabs v-model="tab" @tab-change="loadTab">
@@ -402,7 +413,7 @@ onMounted(loadQueue)
           <el-table-column label="状态" width="120">
             <template #default="{ row }">
               <el-tag :type="statusTag(row.status)" effect="plain">
-                {{ statusNames[row.status] || row.status }}
+                {{ row.status === 'PENDING' && row.evidenceDeadline ? '待补充证据' : statusNames[row.status] || row.status }}
               </el-tag>
             </template>
           </el-table-column>
@@ -412,13 +423,13 @@ onMounted(loadQueue)
           <el-table-column label="操作" width="320">
             <template #default="{ row }">
               <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              <el-button v-if="row.status === 'PENDING'" link type="primary" @click="claim(row)">领取</el-button>
+              <el-button v-if="row.status === 'PENDING' && !row.evidenceDeadline" link type="primary" @click="claim(row)">领取</el-button>
               <template v-if="row.status === 'VERIFYING'">
                 <el-button
                   v-if="isAuditor && row.claimedBy === user.id"
                   link
                   type="warning"
-                  @click="requestEvidence(row)"
+                  @click="openEvidenceRequest(row)"
                 >
                   要求补充
                 </el-button>
@@ -475,6 +486,7 @@ onMounted(loadQueue)
       </el-tab-pane>
 
       <el-tab-pane label="申诉复核" name="appeals">
+        <p class="appeal-guidance">每项处置仅可申诉一次，由原执行人以外的管理员复核。</p>
         <div class="toolbar">
           <el-select v-model="appealStatus" placeholder="全部状态" clearable style="width: 150px" @change="loadAppeals">
             <el-option v-for="(label, value) in appealNames" :key="value" :label="label" :value="value" />
@@ -544,6 +556,9 @@ onMounted(loadQueue)
             <el-descriptions-item label="事实描述">{{ detail.report.description }}</el-descriptions-item>
             <el-descriptions-item label="领取人">{{ detail.report.claimedBy || '未领取' }}</el-descriptions-item>
             <el-descriptions-item label="提交日期">{{ day(detail.report.createdAt) }}</el-descriptions-item>
+            <el-descriptions-item v-if="detail.report.evidenceRequestReason" label="最近补证要求">
+              {{ detail.report.evidenceRequestReason }}
+            </el-descriptions-item>
             <el-descriptions-item v-if="detail.report.evidenceDeadline" label="补充截止">
               {{ time(detail.report.evidenceDeadline) }}
             </el-descriptions-item>
@@ -583,6 +598,20 @@ onMounted(loadQueue)
         </template>
       </div>
     </el-drawer>
+
+    <el-dialog v-model="evidenceRequestDialog" title="要求补充证据" width="min(480px, 94vw)"
+               :close-on-click-modal="!submitting" :close-on-press-escape="!submitting" :show-close="!submitting">
+      <label for="evidence-reason">请说明缺少哪些证据，以及举报人需要补交什么。</label>
+      <el-input id="evidence-reason" v-model="evidenceReason" type="textarea" :rows="4"
+                maxlength="300" show-word-limit :disabled="submitting"
+                placeholder="例如：现有照片只拍到了外包装，请补充商品页标注亮度档位的截图。" />
+      <template #footer>
+        <el-button :disabled="submitting" @click="evidenceRequestDialog = false">取消</el-button>
+        <el-button type="primary" :disabled="!evidenceReason.trim()" :loading="submitting" @click="requestEvidence">
+          发送补证要求
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="dismissDialog" title="驳回举报" width="min(480px, 94vw)">
       <el-input v-model="dismissForm.reason" type="textarea" :rows="4" maxlength="300" show-word-limit placeholder="请填写驳回理由（对举报人可见）" />
@@ -668,8 +697,10 @@ onMounted(loadQueue)
 </template>
 
 <style scoped>
-.governance {
-  margin-top: 28px;
+.appeal-guidance {
+  color: #465d53;
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .governance-subtitle {
@@ -682,7 +713,7 @@ onMounted(loadQueue)
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
-  margin: 12px 0;
+  margin: 4px 0 18px;
 }
 
 .stat-grid {
@@ -694,8 +725,10 @@ onMounted(loadQueue)
 .stat-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px;
+  gap: 8px;
+  background: #f5f8f5;
+  font-variant-numeric: tabular-nums;
+  padding: 16px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 10px;
 }

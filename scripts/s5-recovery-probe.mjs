@@ -34,9 +34,9 @@ async function seed() {
   const item = await api('POST','/items',seller,{categoryId:'cat-textbook',title:'恢复演练教材',description:'备份恢复业务核验用教材',price:32.50,itemCondition:'LIKE_NEW',deliveryMethod:'IN_PERSON'})
   const itemPath = '/items/' + item.id
   const imageId = await upload(itemPath + '/images', seller, image)
-  await api('POST', itemPath + '/submit', seller)
-  await api('PUT', '/review-queue/' + item.id + '/claim', auditor)
-  await api('PUT', '/review-queue/' + item.id + '/approve', auditor)
+  const submitted = await api('POST', itemPath + '/submit', seller)
+  const claimed = await api('PUT', '/review-queue/' + item.id + '/claim', auditor, { expectedVersion: submitted.version })
+  await api('PUT', '/review-queue/' + item.id + '/approve', auditor, { expectedVersion: claimed.version })
   const order = await api('POST', '/orders', buyer, {itemId:item.id,agreedDeliveryPlace:'图书馆',agreedDeliveryTime:new Date(Date.now() + 2 * 86400000).toISOString().slice(0,19)})
   const evidenceId = await upload('/reports/evidence', buyer, evidenceImage)
   const report = await api('POST', '/reports', buyer, {targetType:'ITEM',targetId:item.id,reportType:'FALSE_INFO',description:'教材描述与实际情况不一致，请核实处理。',evidence:[evidenceId]})

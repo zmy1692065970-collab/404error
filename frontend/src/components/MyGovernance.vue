@@ -201,7 +201,7 @@ async function submitSupplement() {
         <el-table-column prop="description" label="描述" min-width="240" />
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
-            <el-tag effect="plain">{{ reportNames[row.status] || row.status }}</el-tag>
+            <el-tag effect="plain">{{ row.status === 'PENDING' && row.evidenceDeadline ? '待补充证据' : reportNames[row.status] || row.status }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="提交日期" width="120">
@@ -242,6 +242,7 @@ async function submitSupplement() {
     </el-dialog>
 
     <el-dialog v-model="showSupplement" title="补充证据" width="min(480px, 94vw)">
+      <p v-if="supplementTarget?.evidenceRequestReason"><strong>审核员要求补充的材料</strong><br />{{ supplementTarget.evidenceRequestReason }}</p>
       <p class="muted">
         请在补充截止日期前重新上传证据截图（1–3 张），提交后举报会重新进入待受理并等待工作人员核实。
       </p>

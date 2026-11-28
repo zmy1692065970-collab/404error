@@ -207,6 +207,7 @@ public class OrderService {
     }
 
     private OrderTicket cancelPending(OrderTicket order, String user, String reason) {
+        items.findByIdForUpdate(order.getItemId()).orElseThrow();
         LocalDateTime now = LocalDateTime.now();
         if (orders.cancelPending(order.getId(), reason, now, false, now) != 1)
             throw BusinessError.conflict("订单已不在待卖家确认状态");
@@ -243,6 +244,9 @@ public class OrderService {
     public boolean cancelIfExpired(String id, LocalDateTime now) {
         LocalDateTime deadline = now.minusHours(timeoutHours);
         String reason = "卖家确认超时（" + timeoutHours + "小时）";
+        var itemId = orders.itemIdOf(id);
+        if (itemId.isEmpty()) return false;
+        items.findByIdForUpdate(itemId.get()).orElseThrow();
         if (orders.cancelPending(id, reason, now, true, deadline) == 0) return false;
         releaseItem(get(id), "SYSTEM", reason);
         return true;
@@ -305,6 +309,9 @@ public class OrderService {
     }
 
     private OrderTicket locked(String id) {
+        // 先读不可变的关联 ID，再依次锁商品和订单，避免与释放库存的事务反向等待。
+        String itemId = orders.itemIdOf(id).orElseThrow(() -> BusinessError.missing("订单不存在"));
+        items.findByIdForUpdate(itemId).orElseThrow();
         return orders.lockOrder(id).orElseThrow(() -> BusinessError.missing("订单不存在"));
     }
 

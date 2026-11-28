@@ -47,8 +47,8 @@ async function importItem(sample, seller, auditor, existing) {
     item = await request('/items/' + item.id + '/submit', 'POST', seller.token)
   }
   const review = '/review-queue/' + item.id
-  if (!item.claimedBy) await request(review + '/claim', 'PUT', auditor.token)
-  await request(review + '/approve', 'PUT', auditor.token)
+  if (!item.claimedBy) item = await request(review + '/claim', 'PUT', auditor.token, { expectedVersion: item.version })
+  await request(review + '/approve', 'PUT', auditor.token, { expectedVersion: item.version })
   return true
 }
 

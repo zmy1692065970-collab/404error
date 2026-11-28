@@ -42,12 +42,18 @@ async function resolve() {
 onMounted(load)
 </script>
 <template>
-  <section class="panel">
-    <h2>交易纠纷</h2>
-    <el-button :disabled="busy" @click="load">刷新工单</el-button>
-    <p v-if="!busy && !rows.length && !error">暂无纠纷工单</p>
-    <p v-for="row in rows" :key="row.orderId">
-      {{ row.itemTitle }} · {{ row.decision ? '已裁决' : '待裁决' }}
+  <section class="workbench-panel">
+    <header class="workbench-heading">
+      <div>
+        <h2>交易纠纷</h2>
+        <p>查看买卖双方的说明与交付凭证，记录裁决结果。</p>
+      </div>
+      <el-button :disabled="busy" @click="load">刷新工单</el-button>
+    </header>
+    <p v-if="!busy && !rows.length && !error" class="workbench-empty">暂无纠纷工单</p>
+    <p v-for="row in rows" :key="row.orderId" class="dispute-row">
+      <strong>{{ row.itemTitle }}</strong>
+      <el-tag :type="row.decision ? 'info' : 'warning'" effect="plain">{{ row.decision ? '已裁决' : '待裁决' }}</el-tag>
       <el-button :disabled="busy" @click="inspect(row)">查看工单</el-button>
     </p>
     <article v-if="selected">

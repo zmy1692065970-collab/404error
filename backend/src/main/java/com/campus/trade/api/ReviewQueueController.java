@@ -21,22 +21,22 @@ public class ReviewQueueController {
         return ApiResponse.ok(items.pending(actor.getName()));
     }
 
+    public record ReviewAction(Long expectedVersion, String rejectReason) {}
+
     @PutMapping("/{id}/claim")
-    public ApiResponse<?> claim(@PathVariable String id, Authentication actor) {
-        return ApiResponse.ok(items.claim(id, actor.getName()));
+    public ApiResponse<?> claim(@PathVariable String id, Authentication actor, @RequestBody ReviewAction request) {
+        return ApiResponse.ok(items.claim(id, actor.getName(), request.expectedVersion()));
     }
 
     @PutMapping("/{id}/approve")
-    public ApiResponse<?> approve(@PathVariable String id, Authentication actor) {
-        return ApiResponse.ok(items.audit(id, actor.getName(), new AuditRequest(true, null)));
+    public ApiResponse<?> approve(@PathVariable String id, Authentication actor, @RequestBody ReviewAction request) {
+        return ApiResponse.ok(items.audit(id, actor.getName(), new AuditRequest(true, null, request.expectedVersion())));
     }
-
-    public record Rejection(String rejectReason) {}
 
     @PutMapping("/{id}/reject")
     public ApiResponse<?> reject(
-            @PathVariable String id, Authentication actor, @RequestBody Rejection request) {
+            @PathVariable String id, Authentication actor, @RequestBody ReviewAction request) {
         return ApiResponse.ok(
-                items.audit(id, actor.getName(), new AuditRequest(false, request.rejectReason())));
+                items.audit(id, actor.getName(), new AuditRequest(false, request.rejectReason(), request.expectedVersion())));
     }
 }

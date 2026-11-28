@@ -30,6 +30,9 @@ const busy = ref(false),
   fileInput = ref(null)
 
 const editable = (row) => ['DRAFT', 'REJECTED', 'LISTED', 'DELISTED'].includes(row.status)
+const editingRejectedItem = computed(() =>
+  rows.value.find((row) => row.id === id.value && row.status === 'REJECTED'),
+)
 const path = (key) => '/items/' + key
 function reset() {
   id.value = null
@@ -129,8 +132,15 @@ function changeShelf(row) {
 onMounted(() => run())
 </script>
 <template>
-  <section class="form-card">
+  <section class="form-card publish-panel">
     <h2>{{ id ? '编辑商品' : '发布闲置' }}</h2>
+    <el-alert
+      v-if="editingRejectedItem?.rejectReason"
+      title="请按审核意见修改后重新送审"
+      :description="editingRejectedItem.rejectReason"
+      type="warning"
+      :closable="false"
+    />
     <el-alert v-if="warning" :title="warning" type="error" :closable="false" />
     <p v-if="!verified">
       发布商品需要已认证的学生账号。
@@ -196,9 +206,11 @@ onMounted(() => run())
       <el-button v-if="id" @click="reset">结束编辑</el-button>
     </el-form>
   </section>
-  <section class="form-card">
-    <h2>我的发布</h2>
-    <el-button :disabled="busy" @click="run()">刷新状态</el-button>
+  <section class="form-card publish-panel">
+    <header class="list-heading">
+      <h2>我的发布</h2>
+      <el-button :disabled="busy" @click="run()">刷新状态</el-button>
+    </header>
     <el-table :data="rows" empty-text="暂无发布记录">
       <el-table-column label="商品">
         <template #default="{ row }">{{ row.title || '未命名草稿' }}</template>
@@ -223,3 +235,29 @@ onMounted(() => run())
     </el-table>
   </section>
 </template>
+
+<style scoped>
+.publish-panel {
+  min-width: 0;
+  padding: clamp(18px, 3vw, 36px);
+  margin-bottom: 24px;
+}
+.publish-panel h2 {
+  margin: 0 0 20px;
+}
+.list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.list-heading h2 {
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .publish-panel .form-row {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

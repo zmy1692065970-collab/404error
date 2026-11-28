@@ -273,10 +273,14 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         reviewer.setRole(Role.AUDITOR);
         users.save(reviewer);
         String auditor = "Bearer " + jwt.token(reviewer);
+        long submittedVersion = items.findById(item.getId()).orElseThrow().getVersion();
         mvc.perform(
                         put("/api/review-queue/" + item.getId() + "/claim")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(mapper.writeValueAsString(Map.of("expectedVersion", submittedVersion)))
                                 .header("Authorization", auditor))
                 .andExpect(status().isOk());
+        long claimedVersion = items.findById(item.getId()).orElseThrow().getVersion();
         String route = "/api/admin/items/" + item.getId() + "/audit";
         mvc.perform(
                         post(route)
@@ -284,13 +288,19 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
                                         mapper.writeValueAsString(
-                                                Map.of("approved", false, "rejectReason", "  "))))
+                                                Map.of("approved", false, "rejectReason", "  ", "expectedVersion", claimedVersion))))
                 .andExpect(status().isBadRequest());
-        mvc.perform(
-                        post(route)
-                                .header("Authorization", auditor)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(mapper.writeValueAsString(Map.of("approved", true))))
+        mvc.perform(post(route).header("Authorization", auditor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("approved", true))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(route).header("Authorization", auditor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("approved", true, "expectedVersion", submittedVersion))))
+                .andExpect(status().isConflict());
+        mvc.perform(post(route).header("Authorization", auditor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("approved", true, "expectedVersion", claimedVersion))))
                 .andExpect(jsonPath("$.data.status").value("LISTED"));
     }
 
