@@ -3,6 +3,7 @@ package com.campus.trade.repo;
 import com.campus.trade.domain.OrderStatus;
 import com.campus.trade.domain.OrderTicket;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.*;
 
 import java.time.LocalDateTime;
@@ -21,7 +22,7 @@ public interface OrderRepository extends JpaRepository<OrderTicket, String> {
     List<OrderTicket> findByBuyerIdOrSellerIdOrderByCreatedAtDesc(String buyer, String seller);
 
     /** S5 通知扫描：按状态取订单（状态变化与创建时间无关，不能用“最近创建 N 条”的窗口）。 */
-    List<OrderTicket> findByStatusOrderByCreatedAtDesc(OrderStatus status);
+    List<OrderTicket> findByStatusAndIdGreaterThanOrderById(OrderStatus status, String lastId, Pageable limit);
 
     interface TradeCount {
         String getAccountId();

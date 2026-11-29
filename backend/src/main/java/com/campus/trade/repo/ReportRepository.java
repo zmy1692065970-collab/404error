@@ -4,12 +4,13 @@ import com.campus.trade.domain.*;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 
 public interface ReportRepository
         extends JpaRepository<ReportTicket, String>, JpaSpecificationExecutor<ReportTicket> {
-    List<ReportTicket> findByStatusOrderByCreatedAtDesc(ReportStatus status);
+    List<ReportTicket> findByStatusAndIdGreaterThanOrderById(ReportStatus status, String lastId, Pageable limit);
 
     List<ReportTicket> findByReporterIdOrderByCreatedAtDesc(String reporterId);
 

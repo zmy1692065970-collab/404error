@@ -36,7 +36,7 @@ class NotificationMigrationHistoryTests {
         Flyway merged = config.load();
         merged.migrate();
         merged.validate();
-        assertEquals("15", merged.info().current().getVersion().toString());
+        assertEquals("16", merged.info().current().getVersion().toString());
         String expected = history.equals("local") ? "V9__notification_outbox.sql" : "V9__s5_notification.sql";
         assertEquals(expected, db.queryForObject("SELECT script FROM flyway_schema_history WHERE version='9'", String.class));
         if (!history.equals("fresh")) {
