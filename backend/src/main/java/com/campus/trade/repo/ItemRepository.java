@@ -10,6 +10,9 @@ import org.springframework.data.repository.query.Param;
 import java.util.*;
 
 public interface ItemRepository extends JpaRepository<Item, String>, JpaSpecificationExecutor<Item> {
+    @Query("select i.sellerId from Item i where i.id = :id")
+    Optional<String> sellerIdOf(String id);
+
     long countBySellerIdAndStatusIn(String sellerId, Collection<ItemStatus> statuses);
 
     List<Item> findBySellerIdOrderByCreatedAtDesc(String sellerId);

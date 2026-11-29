@@ -156,10 +156,16 @@ export const api = {
   async adminAudit() {
     return request('/review-queue')
   },
-  async approveItem(id, approved = true, rejectReason = '') {
+  claimItem(id, expectedVersion) {
+    return request('/review-queue/' + id + '/claim', {
+      method: 'PUT',
+      body: JSON.stringify({ expectedVersion }),
+    })
+  },
+  async approveItem(id, expectedVersion, approved, rejectReason) {
     return request(`/review-queue/${id}/${approved ? 'approve' : 'reject'}`, {
       method: 'PUT',
-      body: JSON.stringify({ approved, rejectReason }),
+      body: JSON.stringify({ expectedVersion, rejectReason }),
     })
   },
 
@@ -183,8 +189,8 @@ export const api = {
   adminReport: (id) => request(`/admin/reports/${id}`),
   adminReportEvidence: (id) => request(`/admin/reports/${id}/evidence`),
   claimReport: (id) => request(`/admin/reports/${id}/claim`, { method: 'POST' }),
-  requestReportEvidence: (id) =>
-    request(`/admin/reports/${id}/request-evidence`, { method: 'POST' }),
+  requestReportEvidence: (id, reason) =>
+    request(`/admin/reports/${id}/request-evidence`, { method: 'POST', body: JSON.stringify({ reason }) }),
   suggestReport: (id, body) =>
     request(`/admin/reports/${id}/suggestion`, { method: 'POST', body: JSON.stringify(body) }),
   dismissReport: (id, reason) =>

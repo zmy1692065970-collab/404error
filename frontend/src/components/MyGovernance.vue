@@ -3,7 +3,8 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../api/client'
 
-const props = defineProps({ user: Object })
+const props = defineProps({ user: Object, requestedReport: String })
+const emit = defineEmits(['handled'])
 
 const sanctions = ref([])
 const appeals = ref([])
@@ -65,6 +66,14 @@ async function load() {
     sanctions.value = ownSanctions || []
     appeals.value = ownAppeals || []
     reports.value = ownReports || []
+    if (props.requestedReport && !showSupplement.value) {
+      const row = reports.value.find(report => report.id === props.requestedReport)
+      if (row?.canSupplement) openSupplement(row)
+      else {
+        ElMessage.info('这条举报当前无需补交材料')
+        emit('handled')
+      }
+    }
   } catch (exception) {
     error.value = exception.message
   } finally {
@@ -125,7 +134,7 @@ async function submitSupplement() {
     await api.supplementReport(supplementTarget.value.id, evidence)
     ElMessage.success('补充证据已提交，举报将重新进入待受理')
     showSupplement.value = false
-    await load()
+    if (!props.requestedReport) await load()
   } catch (exception) {
     ElMessage.error(exception.message)
   } finally {
@@ -201,7 +210,7 @@ async function submitSupplement() {
         <el-table-column prop="description" label="描述" min-width="240" />
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
-            <el-tag effect="plain">{{ reportNames[row.status] || row.status }}</el-tag>
+            <el-tag effect="plain">{{ row.status === 'PENDING' && row.evidenceDeadline ? '待补充证据' : reportNames[row.status] || row.status }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="提交日期" width="120">
@@ -213,7 +222,7 @@ async function submitSupplement() {
         <el-table-column label="操作" width="120">
           <template #default="{ row }">
             <el-button
-              v-if="row.status === 'PENDING' && row.evidenceDeadline"
+              v-if="row.canSupplement"
               link
               type="primary"
               @click="openSupplement(row)"
@@ -241,7 +250,9 @@ async function submitSupplement() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showSupplement" title="补充证据" width="min(480px, 94vw)">
+    <el-dialog v-model="showSupplement" @closed="props.requestedReport && emit('handled')" title="补充证据" width="min(480px, 94vw)">
+      <p>{{ supplementTarget?.description }}</p>
+      <p v-if="supplementTarget?.evidenceRequestReason"><strong>审核员要求补充的材料</strong><br />{{ supplementTarget.evidenceRequestReason }}</p>
       <p class="muted">
         请在补充截止日期前重新上传证据截图（1–3 张），提交后举报会重新进入待受理并等待工作人员核实。
       </p>

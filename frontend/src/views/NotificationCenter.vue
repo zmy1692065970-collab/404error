@@ -11,6 +11,8 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { notificationApi } from '../api/notifications'
 
+const emit = defineEmits(['open-order'])
+const refTypes = { ORDER: '订单', ITEM: '商品', REPORT: '举报', ACCOUNT: '账号' }
 const props = defineProps({ admin: Boolean })
 const loading = ref(false)
 const error = ref('')
@@ -119,6 +121,11 @@ async function readOne(item)
     {
         ElMessage.error(`标记已读失败：${e?.message || '请求失败'}`)
     }
+}
+
+async function openOrder(item) {
+    await readOne(item)
+    emit('open-order', item.refId)
 }
 
 async function readAll()
@@ -265,8 +272,10 @@ onMounted(async () =>
                             <el-tag v-if="item.transitionCode" size="small" effect="plain">{{ item.transitionCode }}</el-tag>
                         </div>
                         <p>{{ item.content }}</p>
-                        <small>{{ formatTime(item.createdAt) }} · {{ item.refType === 'ORDER' ? '订单' : item.refType === 'ITEM' ? '商品' : '账号' }} {{ item.refId }}</small>
+                        <small>{{ formatTime(item.createdAt) }} · {{ refTypes[item.refType] || '业务记录' }} {{ item.refId }}</small>
                     </div>
+                    <el-button v-if="item.refType === 'ORDER' && item.refId" link type="primary"
+                               @click.stop="openOrder(item)">查看订单</el-button>
                     <el-tag v-if="!item.read" type="warning" effect="plain" size="small">未读</el-tag>
                     <el-tag v-else type="info" effect="plain" size="small">已读</el-tag>
                 </li>

@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, tokenKey } from './api/client'
 import { conditions, deliveryMethods } from './data/tradeLabels'
@@ -13,13 +14,22 @@ import OrderAppointment from './components/OrderAppointment.vue'
 import NoticeInbox from './components/NoticeInbox.vue'
 import NotificationCenter from './views/NotificationCenter.vue'
 import ReportDialog from './components/ReportDialog.vue'
+import FooterHelp from './components/FooterHelp.vue'
 import MyGovernance from './components/MyGovernance.vue'
 import DisputeWorkbench from './components/DisputeWorkbench.vue'
 import GovernanceWorkbench from './components/GovernanceWorkbench.vue'
 
+const router = useRouter()
+const route = useRoute()
+const ready = ref(false)
+const marketPage = ref(1)
+const marketTotal = ref(0)
+const pageSize = 10
+const marketQuery = ref({})
+const detailError = ref('')
 const page = ref('home')
 const query = ref('')
-const activeCategory = ref('全部')
+const activeCategory = ref('')
 const sortBy = ref('newest')
 const minPrice = ref('')
 const maxPrice = ref('')
@@ -36,16 +46,20 @@ const showAuth = ref(false)
 const authMode = ref('login')
 const user = ref(null)
 const isLoggedIn = computed(() => Boolean(user.value))
+const studentView = computed(() => !user.value || user.value.role === 'STUDENT')
+const canReadTrades = computed(() => user.value?.role === 'STUDENT' &&
+  user.value.verificationStatus === 'VERIFIED' && ['ACTIVE', 'RESTRICTED'].includes(user.value.accountStatus))
+const canStartTrade = computed(() => canReadTrades.value && user.value.accountStatus === 'ACTIVE')
 const canAudit = computed(() => user.value?.role === 'AUDITOR')
 // 治理工作台对管理员与审核员同时开放：审核员领取核实，管理员决定处置与复核。
 const canGovern = computed(() => ['ADMIN', 'AUDITOR'].includes(user.value?.role))
 const showReport = ref(false)
 const reportItem = ref(null)
 // 「我的商品」里点编辑时带上商品 id，发布页据此预载该商品，可补图后再提交审核。
-const publishEditId = ref('')
+const publishEditId = computed(() => route.name === 'publish' && typeof route.query.edit === 'string' ? route.query.edit : '')
 
 function openEditItem(id) {
-  navigate('publish', { editId: id })
+  router.push({ name: 'publish', query: { edit: id } })
 }
 
 function openReport(item) {
@@ -56,7 +70,7 @@ function openReport(item) {
 const busy = ref(false)
 
 const categoryRows = ref([])
-const categories = computed(() => ['全部', ...categoryRows.value.map((row) => row.name)])
+const categories = computed(() => [{ id: '', name: '全部' }, ...categoryRows.value])
 const statusNames = {
   DRAFT: '草稿',
   REJECTED: '已驳回',
@@ -85,6 +99,15 @@ const favoriteLoading = ref(false)
 const favoriteError = ref('')
 let favoriteRevision = 0
 const items = ref([])
+// 精选复用商品列表已取得的照片。
+const covers = ref({})
+const featured = computed(() => {
+  if (loading.value || Object.keys(marketQuery.value).length) return null
+  const photographed = items.value.filter(item => covers.value[item.id])
+  return photographed.find(item => !item.title.startsWith('【工作台测试】')) || photographed[0]
+})
+const appliedAdvancedFilters = computed(() => ['minPrice', 'maxPrice', 'condition', 'delivery']
+  .filter(key => marketQuery.value[key]).length)
 const orders = ref([])
 const orderTab = ref('all')
 const selectedOrderId = ref(null)
@@ -94,6 +117,7 @@ const buying = ref(false)
 const orderSaving = ref(false)
 const showOrderDetail = ref(false)
 const auditRows = ref([])
+const auditLoading = ref(false)
 const form = ref({
   username: '',
   password: '',
@@ -121,28 +145,31 @@ const pageMeta = computed(() => {
 })
 
 const isCompletedOrder = order => order.status === 'COMPLETED'
-const pendingOrders = computed(() => orders.value.filter((order) => order.status === 'PENDING_HANDOVER'))
-const completedOrders = computed(() => orders.value.filter(isCompletedOrder))
-const orderCounts = computed(() => ({
-  all: orders.value.length,
-  pending: pendingOrders.value.length,
-  completed: completedOrders.value.length,
-}))
-const filteredOrders = computed(() => {
-  if (orderTab.value === 'pending') return pendingOrders.value
-  if (orderTab.value === 'completed') return completedOrders.value
-  return orders.value
+const orderSides = [{ value: 'buy', label: '我买到的' }, { value: 'sell', label: '我卖出的' }]
+const orderSide = ref('buy')
+const sideOrders = computed(() => orders.value.filter(order =>
+  (orderSide.value === 'buy' ? order.buyerId : order.sellerId) === user.value?.id))
+const orderFilters = [{ value: 'all', label: '全部订单' },
+  ...Object.entries(orderNames).map(([value, label]) => ({ value, label }))]
+const orderCounts = computed(() => {
+  const counts = { all: sideOrders.value.length }
+  for (const order of sideOrders.value) counts[order.status] = (counts[order.status] || 0) + 1
+  return counts
 })
+const filteredOrders = computed(() => orderTab.value === 'all' ? sideOrders.value
+  : sideOrders.value.filter(order => order.status === orderTab.value))
 const orderEmpty = computed(() => {
-  if (orderTab.value === 'completed')
-    return { icon: '✓', title: '还没有已完成的订单', text: '完成一次面交后，订单会归档到这里' }
-  if (orderTab.value === 'pending')
-    return { icon: '⌕', title: '暂时没有待交付的订单', text: '去集市看看，挑一件喜欢的好物吧' }
-  return { icon: '⌕', title: '还没有订单', text: '下单后可以在这里查看交付进度' }
+  if (orderTab.value !== 'all') return { icon: '⌕', title: '暂无' + orderNames[orderTab.value] + '订单', text: '可以切换状态查看其他订单' }
+  return orderSide.value === 'sell'
+    ? { icon: '⌕', title: '还没有卖出记录', text: '买家预约你的商品后，订单会出现在这里' }
+    : { icon: '⌕', title: '还没有买入记录', text: '预约商品后可以在这里查看进度' }
 })
 function rememberOrders(id = '') {
-  if (user.value) sessionStorage.setItem('campus-order-page', JSON.stringify([user.value.id, id]))
+  if (user.value) sessionStorage.setItem('campus-order-page', JSON.stringify([user.value.id, id, orderSide.value, orderTab.value]))
 }
+watch([orderSide, orderTab], () => {
+  if (page.value === 'orders') rememberOrders(selectedOrderId.value || '')
+})
 
 function closeOrderDetail() {
   showOrderDetail.value = false
@@ -150,74 +177,132 @@ function closeOrderDetail() {
   if (page.value === 'orders') rememberOrders()
 }
 
-function navigate(target, options) {
+function navigate(target) {
+  const allowed = allowedPage(target)
+  if (!allowed) return
+  if (target === 'messages') {
+    messageTab.value = 'notices'
+    initialConsultation.value = null
+  }
+  const location = { name: allowed, query: allowed === 'home' ? marketQuery.value : {} }
+  if (router.resolve(location).fullPath === route.fullPath) activateRoute()
+  else router.push(location)
+}
+
+function allowedPage(target) {
   if (
     ['orders', 'publish', 'admin', 'profile', 'messages', 'favorites', 'mine'].includes(target) &&
     !requireLogin()
   )
     return
+  if (['mine', 'publish', 'orders', 'favorites'].includes(target) && !studentView.value) return
+  if (target === 'orders' && !canReadTrades.value) {
+    ElMessage.info('完成学生认证后即可查看交易订单')
+    target = 'profile'
+  }
   if (target === 'admin' && !canGovern.value) return
-  publishEditId.value = target === 'publish' ? options?.editId || '' : ''
+  return target
+}
+
+async function activateRoute() {
+  const target = allowedPage(route.name)
+  if (!target || target !== route.name) {
+    await router.replace({ name: target || 'home' })
+    return
+  }
   buying.value = false
-  if (target === 'orders') rememberOrders()
-  else sessionStorage.removeItem('campus-order-page')
+  const previous = page.value
+  page.value = target
   listError.value = ''
   listRevision++
-  if (['orders', 'admin'].includes(target)) loadList(target)
-  if (target === 'home') loadRemote()
-  if (target === 'favorites') loadFavorites()
-  if (target === 'messages') {
-    messageTab.value = 'notices'
-    initialConsultation.value = null
-  }
-  page.value = target
+  detailRequest++
+  detailError.value = ''
   selectedItem.value = null
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  if (target !== 'orders') {
+    showOrderDetail.value = false
+    sessionStorage.removeItem('campus-order-page')
+  }
+  if (target === 'orders' || target === 'admin') loadList(target)
+  if (target === 'favorites') loadFavorites()
+  if (target === 'home' || target === 'detail') readMarketQuery(route.query)
+  if (target === 'home') loadRemote(previous === 'detail')
+  if (target === 'detail') loadDetail(route.params.id)
+  if (previous !== target) window.scrollTo({ top: 0 })
+}
+
+function readMarketQuery(params) {
+  const value = key => typeof params[key] === 'string' ? params[key] : ''
+  query.value = appliedQuery.value = value('q')
+  activeCategory.value = value('category')
+  minPrice.value = value('minPrice')
+  maxPrice.value = value('maxPrice')
+  condition.value = value('condition')
+  delivery.value = value('delivery')
+  sortBy.value = value('sort') || 'newest'
+  const number = Number(value('page'))
+  marketPage.value = Number.isSafeInteger(number) && number > 0 ? number : 1
+  marketQuery.value = { ...params }
+}
+
+function applyFilters() {
+  const params = { q: query.value.trim(), category: activeCategory.value, minPrice: minPrice.value,
+    maxPrice: maxPrice.value, condition: condition.value, delivery: delivery.value,
+    sort: sortBy.value === 'newest' ? '' : sortBy.value }
+  const queryParams = Object.fromEntries(Object.entries(params).filter(([, value]) => value !== ''))
+  const location = { name: 'home', query: queryParams }
+  if (router.resolve(location).fullPath === route.fullPath) {
+    readMarketQuery(queryParams)
+    loadRemote()
+  } else router.push(location)
+}
+
+function pageLocation(number) {
+  const params = { ...marketQuery.value }
+  if (number > 1) params.page = String(number)
+  else delete params.page
+  return { name: 'home', query: params }
 }
 
 function resetFilters() {
-  query.value = ''
-  activeCategory.value = '全部'
-  minPrice.value = maxPrice.value = condition.value = delivery.value = ''
+  query.value = activeCategory.value = minPrice.value = maxPrice.value = ''
+  condition.value = delivery.value = ''
   sortBy.value = 'newest'
-  loadRemote()
+  applyFilters()
 }
 
-function quickSearch(key) {
-  query.value = key
-  loadRemote()
-}
-
-function selectCategory(category) {
-  activeCategory.value = category
-  page.value = 'home'
-  loadRemote()
+function selectCategory(id) {
+  activeCategory.value = id
+  applyFilters()
 }
 
 const approvalText = ref('')
 let detailRequest = 0
 
-async function openItem(item, knownDetail) {
+function openItem(item) {
+  if (page.value === 'home') sessionStorage.setItem('campus-market-scroll', JSON.stringify([route.fullPath, window.scrollY]))
+  router.push({ name: 'detail', params: { id: item.id }, query: marketQuery.value })
+}
+
+async function loadDetail(id) {
   const revision = ++detailRequest
-  selectedItem.value = item
-  page.value = 'detail'
-  approvalText.value = '正在读取审核记录…'
+  detailError.value = ''
   try {
-    const detail = knownDetail || await api.getItem(item.id)
-    if (revision !== detailRequest || selectedItem.value?.id !== item.id) return
+    const detail = await api.getItem(id)
+    if (revision !== detailRequest) return
     selectedItem.value = marketItem(detail)
     approvalText.value = detail.lastApprovedAt
-      ? '最近审核通过于 ' + displayTime(detail.lastApprovedAt)
-      : '暂无审核通过记录'
+      ? '最近审核通过于 ' + displayTime(detail.lastApprovedAt) : '暂无审核通过记录'
   } catch (error) {
-    if (revision !== detailRequest || selectedItem.value?.id !== item.id) return
-    if (error.status === 404) {
-      navigate('home')
-      ElMessage.info('商品已下架或不存在')
-    } else {
-      approvalText.value = '审核记录暂时无法读取'
-    }
+    if (revision !== detailRequest) return
+    detailError.value = error.status === 404 ? '商品已下架或不存在' : error.message
   }
+}
+
+function openNotifiedOrder(id) {
+  if (!canReadTrades.value) return navigate('orders')
+  navigate('orders')
+  orderTab.value = 'all'
+  openOrderDetail({ id })
 }
 
 function openOrderDetail(order) {
@@ -226,16 +311,9 @@ function openOrderDetail(order) {
   showOrderDetail.value = true
 }
 
-async function buyAgain(order) {
+function buyAgain(order) {
   showOrderDetail.value = false
-  try {
-    const revision = listRevision
-    const item = await api.getItem(order.itemId)
-    if (page.value === 'orders' && revision === listRevision) openItem(marketItem(item), item)
-  } catch (error) {
-    if (error.status === 404) ElMessage.info('商品已下架或不存在')
-    else reportError(error)
-  }
+  openItem({ id: order.itemId })
 }
 
 // 卖家商品管理页：点“查看”时按公开详情渲染，已下架/冻结的商品没有公开详情。
@@ -259,7 +337,7 @@ async function loadFavorites() {
   if (!user.value) return
   const revision = ++favoriteRevision
   favoriteError.value = ''
-  if (user.value.role !== 'STUDENT' || user.value.verificationStatus !== 'VERIFIED') {
+  if (!canReadTrades.value) {
     favoriteError.value = '收藏功能仅对已认证学生开放'
     favoriteRows.value = []
     return
@@ -323,6 +401,7 @@ function requireLogin() {
 }
 
 function clearSession() {
+  if (!['home', 'detail'].includes(page.value)) page.value = 'home'
   localStorage.removeItem(tokenKey)
   user.value = null
   sessionRevision++
@@ -336,6 +415,8 @@ function clearSession() {
   initialConsultation.value = null
   listRevision++
   orders.value = []
+  orderSide.value = 'buy'
+  orderTab.value = 'all'
   auditRows.value = []
 
   sessionStorage.removeItem('campus-order-page')
@@ -408,6 +489,19 @@ function participantName(nickname, id) {
   return id === user.value?.id ? name + '（我）' : name
 }
 
+function orderProgress(order) {
+  const actions = order.allowedActions || []
+  if (actions.includes('AGREE_TERMINATION')) return '等我回应终止申请'
+  if (actions.includes('ACCEPT')) return '等我接单'
+  if (actions.includes('HANDOVER')) return '等我登记交付'
+  if (actions.includes('COMPLETE')) return '等我确认收货'
+  if (actions.includes('ACCEPT_RETURN')) return '等我处理退货'
+  if (actions.includes('RECEIVE_RETURN')) return '等我确认退回实物'
+  if (order.status === 'PENDING_HANDOVER' && !order.handover) return '等卖家登记交付'
+  if (order.status === 'PENDING_HANDOVER' && !order.itemFrozen && !order.manualReview) return '等买家确认收货'
+  return order.statusLabel
+}
+
 function orderRow(record) {
   return {
     ...record,
@@ -429,12 +523,16 @@ async function loadList(target) {
     if (target === 'orders') {
       orderLoading.value = true
       const rows = await api.listOrders()
-      if (revision === listRevision) orders.value = rows.map(orderRow)
+      if (revision === listRevision) {
+        orders.value = rows.map(orderRow)
+        if (showOrderDetail.value && selectedOrder.value)
+          orderSide.value = selectedOrder.value.buyerId === user.value.id ? 'buy' : 'sell'
+      }
     } else if (target === 'admin') {
       // 商品审核队列只对审核员开放（/api/admin/items/pending 需要 ROLE_AUDITOR），
       // 管理员进治理工作台时不应再请求它，否则会收到 403 并显示“没有操作权限”。
-      auditRows.value = []
       if (!canAudit.value) return
+      auditLoading.value = true
       const rows = await api.adminAudit()
       if (revision === listRevision)
         auditRows.value = rows.map((row) => ({
@@ -448,10 +546,11 @@ async function loadList(target) {
   } catch (error) {
     if (revision === listRevision) {
       listError.value = error.message
-      reportError(error)
+      if (error.status === 401) reportError(error)
     }
   } finally {
     if (revision === listRevision && target === 'orders') orderLoading.value = false
+    if (revision === listRevision && target === 'admin') auditLoading.value = false
   }
 }
 
@@ -468,6 +567,7 @@ function startOrder() {
 function orderCreated(order) {
   buying.value = false
   items.value = items.value.filter(row => row.id !== order.itemId)
+  orderSide.value = 'buy'
   orderTab.value = 'all'
   navigate('orders')
   openOrderDetail(order)
@@ -478,10 +578,11 @@ async function claim(row) {
   if (busy.value) return
   busy.value = true
   try {
-    await api.request('/review-queue/' + row.id + '/claim', { method: 'PUT' })
+    await api.claimItem(row.id, row.version)
     await loadList('admin')
   } catch (error) {
     reportError(error)
+    if (error.status === 409) await loadList('admin')
   } finally {
     busy.value = false
   }
@@ -494,15 +595,22 @@ async function audit(row, approved) {
     let reason = ''
     if (!approved) {
       const input = await ElMessageBox.prompt('请输入给卖家的驳回原因', '驳回商品', {
-        inputValidator: (value) => Boolean(value?.trim()) || '请填写驳回原因',
+        inputValidator: (value) => {
+          const reason = value?.trim() || ''
+          if (!reason) return '请填写驳回原因'
+          return reason.length <= 255 || '驳回原因最多 255 字'
+        },
       })
       reason = input.value.trim()
     }
-    await api.approveItem(row.id, approved, reason)
+    await api.approveItem(row.id, row.version, approved, reason)
     await loadList('admin')
     ElMessage.success(approved ? '已通过审核' : '已驳回商品')
   } catch (error) {
-    if (error instanceof Error) reportError(error)
+    if (error instanceof Error) {
+      reportError(error)
+      if (error.status === 409) await loadList('admin')
+    }
   } finally {
     busy.value = false
   }
@@ -538,16 +646,10 @@ function marketItem(item) {
   }
 }
 
-async function loadRemote() {
+async function loadRemote(restoreScroll = false) {
   const revision = ++marketRevision
   marketError.value = ''
-  appliedQuery.value = query.value.trim()
-  const filters = {
-    q: appliedQuery.value,
-    category: categoryRows.value.find(row => row.name === activeCategory.value)?.id,
-    minPrice: minPrice.value, maxPrice: maxPrice.value,
-    condition: condition.value, delivery: delivery.value, sort: sortBy.value,
-  }
+  const filters = { ...marketQuery.value, page: marketPage.value, pageSize }
   loading.value = true
   try {
     if ([minPrice.value, maxPrice.value].some(value => value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)))
@@ -557,16 +659,29 @@ async function loadRemote() {
     const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value != null && value !== ''))
     const data = await api.listItems(params)
     if (revision !== marketRevision) return
-    if (Array.isArray(data)) {
-      items.value = data.map(marketItem)
-      marketError.value = ''
+    marketTotal.value = data.total
+    const lastPage = Math.max(1, Math.ceil(data.total / pageSize))
+    if (marketPage.value > lastPage && route.name === 'home') {
+      await router.replace(pageLocation(lastPage))
+      return
     }
+    covers.value = {}
+    items.value = data.items.map(marketItem)
   } catch (error) {
     if (revision !== marketRevision) return
+    marketTotal.value = 0
     marketError.value = error.message
     items.value = []
   } finally {
-    if (revision === marketRevision) loading.value = false
+    if (revision === marketRevision) {
+      loading.value = false
+      const saved = restoreScroll === true && sessionStorage.getItem('campus-market-scroll')
+      if (saved && page.value === 'home') {
+        const [source, top] = JSON.parse(saved)
+        await nextTick()
+        if (route.fullPath === source) window.scrollTo({ top })
+      }
+    }
   }
 }
 // 刷新页面时由后端验证已有令牌，再恢复账号菜单和权限。
@@ -578,14 +693,6 @@ onMounted(async () => {
       const restored = await api.me()
       if (restoreRevision === sessionRevision && localStorage.getItem(tokenKey) === savedToken) {
         user.value = restored
-        const savedPage = sessionStorage.getItem('campus-order-page')
-        if (savedPage && page.value === 'home') {
-          const [account, orderId] = JSON.parse(savedPage)
-          if (account === restored.id) {
-            navigate('orders')
-            if (orderId) openOrderDetail({ id: orderId })
-          }
-        }
         await loadFavorites()
       }
     } catch (error) {
@@ -600,8 +707,21 @@ onMounted(async () => {
   } catch (error) {
     ElMessage.error(error.message)
   }
-  await loadRemote()
+  ready.value = true
+  await activateRoute()
+  if (page.value === 'orders' && user.value) {
+    const saved = sessionStorage.getItem('campus-order-page')
+    if (saved) {
+      const [account, orderId, side, tab] = JSON.parse(saved)
+      if (account === user.value.id) {
+        orderSide.value = side === 'sell' ? 'sell' : 'buy'
+        orderTab.value = orderFilters.some(filter => filter.value === tab) ? tab : 'all'
+        if (orderId) openOrderDetail({ id: orderId })
+      }
+    }
+  }
 })
+watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
 </script>
 
 <template>
@@ -622,7 +742,7 @@ onMounted(async () => {
           >
             逛一逛
           </button>
-          <button :class="{ active: page === 'publish' }" @click="navigate('publish')">
+          <button v-if="studentView" :class="{ active: page === 'publish' }" @click="navigate('publish')">
             发布闲置
           </button>
           <button
@@ -632,8 +752,11 @@ onMounted(async () => {
           >
             我的商品
           </button>
-          <button :class="{ active: page === 'orders' }" @click="navigate('orders')">
+          <button v-if="studentView" :class="{ active: page === 'orders' }" @click="navigate('orders')">
             我的订单
+          </button>
+          <button v-if="canGovern" :class="{ active: page === 'admin' }" @click="navigate('admin')">
+            治理工作台
           </button>
         </nav>
         <div class="top-actions">
@@ -652,7 +775,8 @@ onMounted(async () => {
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item @click="navigate('profile')">个人中心</el-dropdown-item>
-                <el-dropdown-item @click="navigate('favorites')">我的收藏</el-dropdown-item>
+                <el-dropdown-item v-if="studentView" @click="navigate('mine')">我的商品</el-dropdown-item>
+                <el-dropdown-item v-if="studentView" @click="navigate('favorites')">我的收藏</el-dropdown-item>
                 <el-dropdown-item v-if="canGovern" @click="navigate('admin')">
                   治理工作台
                 </el-dropdown-item>
@@ -664,12 +788,13 @@ onMounted(async () => {
       </div>
     </header>
 
-    <div v-if="page !== 'home' && page !== 'detail'" class="page-heading">
+    <div v-if="page !== 'home' && page !== 'detail'" class="page-heading" :class="{ 'workbench-banner': page === 'admin' }">
       <div class="content-width">
         <div>
-          <span class="eyebrow">拾光 · {{ page === 'admin' ? '管理端' : '个人空间' }}</span>
+          <span class="eyebrow">{{ page === 'admin' ? (canAudit ? '审核员工作区' : '管理员工作区') : '拾光 · 个人空间' }}</span>
           <h1>{{ pageMeta[0] }}</h1>
-          <p>{{ pageMeta[1] }}</p>
+          <p v-if="page === 'admin'">{{ canAudit ? '审核待上架商品，核实校园交易举报。' : '处理交易纠纷、决定举报处置，并复核申诉。' }}</p>
+          <p v-else>{{ pageMeta[1] }}</p>
         </div>
       </div>
     </div>
@@ -679,76 +804,42 @@ onMounted(async () => {
         <el-button @click="loadList(page)">重试</el-button>
       </el-alert>
       <template v-if="page === 'home'">
-        <section class="hero">
-          <div class="hero-copy">
-            <span class="eyebrow">CAMPUS MARKETPLACE · 2026</span>
-            <h1>
-              让闲置物品
-              <br />
-              <em>遇见对的人。</em>
-            </h1>
-            <p>同校交易，面对面交付。把用不到的好东西，留给真正需要它的人。</p>
-            <div class="hero-search">
+        <section class="collection-intro" :class="{ 'with-feature': featured }">
+          <div class="collection-copy">
+            <h1>校园选物<span aria-hidden="true">.</span></h1>
+            <p>逛逛同学们正在转让的教材、数码和生活好物。</p>
+            <form class="collection-search" role="search" @submit.prevent="applyFilters">
               <el-icon><Search /></el-icon>
-              <input
-                v-model="query"
-                placeholder="搜索商品、教材、生活用品…"
-                @keyup.enter="loadRemote"
-              />
-              <button @click="loadRemote">搜索</button>
-            </div>
-            <div class="quick-search">
-              <span>大家都在搜：</span>
-              <button
-                v-for="key in ['考研资料', '宿舍好物', '数码电子']"
-                :key="key"
-                @click="quickSearch(key)"
-              >
-                {{ key }}
-              </button>
-            </div>
+              <input v-model="query" type="search" aria-label="搜索在售商品" placeholder="搜索商品或教材" />
+              <button type="submit">搜索</button>
+            </form>
           </div>
+          <button v-if="featured" class="feature-product" @click="openItem(featured)">
+            <img :src="covers[featured.id]" :alt="featured.title" @error="delete covers[featured.id]" />
+            <span class="feature-caption">
+              <small>本期选物 · {{ featured.category }}</small>
+              <strong>{{ featured.title }}</strong>
+              <span>¥{{ featured.price.toLocaleString() }} <el-icon><Right /></el-icon></span>
+            </span>
+          </button>
         </section>
-        <section class="market-layout">
-          <aside class="category-panel">
-            <div class="panel-label">发现好物</div>
-            <button
-              v-for="category in categories"
-              :key="category"
-              :class="{ selected: activeCategory === category }"
-              @click="selectCategory(category)"
-            >
-              <span class="cat-icon">{{ category === '全部' ? '✦' : category.slice(0, 1) }}</span>
-              {{ category }}
-              <el-icon v-if="activeCategory === category"><ArrowRight /></el-icon>
-            </button>
-            <div class="aside-card">
-              <span>想让闲置变现？</span>
-              <b>发布一件商品</b>
-              <button @click="navigate('publish')">
-                开始发布
-                <el-icon><ArrowRight /></el-icon>
-              </button>
-            </div>
-          </aside>
+        <section class="collection-market">
+          <nav class="collection-categories" aria-label="商品分类">
+            <button v-for="category in categories" :key="category.id" :aria-pressed="activeCategory === category.id"
+                    @click="selectCategory(category.id)">{{ category.id ? category.name : '全部商品' }}</button>
+          </nav>
           <section class="listing">
             <div class="section-toolbar">
-              <div>
-                <span class="eyebrow">
-                  {{ activeCategory === '全部' ? '校园新鲜货' : activeCategory }}
-                </span>
-                <h2>
-                  {{ appliedQuery ? `“${appliedQuery}”的搜索结果` : '刚刚上新' }}
-                  <small>{{ items.length }} 件</small>
-                </h2>
-              </div>
-              <el-select v-model="sortBy" size="large" class="sort-select" @change="loadRemote">
+              <h2>{{ appliedQuery ? '“' + appliedQuery + '”的搜索结果' : activeCategory ? categoryName(activeCategory) : '在售好物' }} <small>{{ marketTotal }} 件</small></h2>
+              <el-select v-model="sortBy" aria-label="商品排序" class="sort-select" @change="applyFilters">
                 <el-option label="最新发布" value="newest" />
                 <el-option label="价格最低" value="priceAsc" />
                 <el-option label="价格最高" value="priceDesc" />
               </el-select>
             </div>
-            <form class="market-filters" @submit.prevent="loadRemote">
+            <details class="collection-filter" :open="appliedAdvancedFilters > 0">
+              <summary><el-icon><Operation /></el-icon> 按价格、成色和交付方式筛选 <b v-if="appliedAdvancedFilters">{{ appliedAdvancedFilters }}</b></summary>
+            <form class="market-filters" @submit.prevent="applyFilters">
               <label>最低价（元）<input v-model="minPrice" type="number" min="0" step="0.01" placeholder="不限" /></label>
               <label>最高价（元）<input v-model="maxPrice" type="number" min="0" step="0.01" placeholder="不限" /></label>
               <label>商品成色<select v-model="condition"><option value="">不限</option><option v-for="(name, key) in conditions" :key="key" :value="key">{{ name }}</option></select></label>
@@ -756,6 +847,7 @@ onMounted(async () => {
               <el-button native-type="submit" type="primary" plain>筛选</el-button>
               <el-button @click="resetFilters">重置</el-button>
             </form>
+            </details>
             <div v-if="marketError" class="empty-state">
               {{ marketError }}
               <el-button @click="loadRemote">重试</el-button>
@@ -775,22 +867,27 @@ onMounted(async () => {
                 @click="openItem(item)"
               >
                 <div class="item-image">
-                  <ItemPhotos :id="item.id" :title="item.title" />
-                  <span class="condition">{{ item.condition }}</span>
-                  <button
-                    class="heart"
-                    :class="{ liked: favoriteIds.has(item.id) }"
-                    @click.stop="toggleFavorite(item)"
-                  >
-                    <el-icon>
-                      <StarFilled v-if="favoriteIds.has(item.id)" />
-                      <Star v-else />
-                    </el-icon>
-                  </button>
+                  <ItemPhotos :id="item.id" :title="item.title" @cover="url => covers[item.id] = url" />
                 </div>
                 <div class="item-body">
+                  <div class="item-card-tools">
+                    <span class="condition">{{ item.condition }}</span>
+                    <button
+                      v-if="!user || canStartTrade || (canReadTrades && favoriteIds.has(item.id))"
+                      class="heart"
+                      :aria-label="favoriteIds.has(item.id) ? '取消收藏' : '收藏商品'"
+                      :aria-pressed="favoriteIds.has(item.id)"
+                      :class="{ liked: favoriteIds.has(item.id) }"
+                      @click.stop="toggleFavorite(item)"
+                    >
+                      <el-icon>
+                        <StarFilled v-if="favoriteIds.has(item.id)" />
+                        <Star v-else />
+                      </el-icon>
+                    </button>
+                  </div>
                   <div class="item-category">{{ item.category }} · {{ item.delivery }}</div>
-                  <h3>{{ item.title }}</h3>
+                  <h3><button class="product-title" @click.stop="openItem(item)">{{ item.title }}</button></h3>
                   <div class="item-footer">
                     <strong>¥{{ item.price.toLocaleString() }}</strong>
                     <span>{{ item.posted }}</span>
@@ -803,10 +900,17 @@ onMounted(async () => {
                 </div>
               </article>
             </div>
+            <el-pagination v-if="!loading && !marketError && marketTotal > pageSize" class="market-pagination"
+                           layout="prev, pager, next" :pager-count="5" :total="marketTotal" :page-size="pageSize"
+                           :current-page="marketPage" @current-change="number => router.push(pageLocation(number))" />
           </section>
         </section>
       </template>
-
+      <section v-else-if="page === 'detail' && !selectedItem" class="empty-state" role="status">
+        <p>{{ detailError || '正在读取商品…' }}</p>
+        <el-button v-if="detailError" @click="loadDetail(route.params.id)">重试</el-button>
+        <el-button @click="navigate('home')">返回商品列表</el-button>
+      </section>
       <template v-else-if="page === 'detail' && selectedItem">
         <div class="detail-page">
           <button class="back-link" @click="navigate('home')">
@@ -839,13 +943,13 @@ onMounted(async () => {
                   <small>卖家评价 · {{ selectedItem.sellerRating }}</small>
                   <small v-if="selectedItem.ratingBreakdown">{{ selectedItem.ratingBreakdown }}</small>
                 </div>
-                <el-button v-if="!user || selectedItem.sellerId !== user.id" text :loading="startingConsultation" @click="startConsultation(selectedItem)">
+                <el-button v-if="!user || (canStartTrade && selectedItem.sellerId !== user.id)" text :loading="startingConsultation" @click="startConsultation(selectedItem)">
                   咨询卖家
                   <el-icon><ArrowRight /></el-icon>
                 </el-button>
               </div>
               <div class="detail-actions">
-                <el-button size="large" @click="toggleFavorite(selectedItem)">
+                <el-button v-if="!user || canStartTrade || (canReadTrades && favoriteIds.has(selectedItem.id))" size="large" @click="toggleFavorite(selectedItem)">
                   <el-icon>
                     <StarFilled v-if="favoriteIds.has(selectedItem?.id)" />
                     <Star v-else />
@@ -855,13 +959,13 @@ onMounted(async () => {
                 <el-button
                   type="primary"
                   size="large"
-                  v-if="selectedItem.sellerId !== user?.id"
+                  v-if="(!user || canStartTrade) && selectedItem.sellerId !== user?.id"
                   @click="startOrder"
                 >
                   我想要
                 </el-button>
                 <el-button
-                  v-if="user && selectedItem.sellerId !== user.id"
+                  v-if="canStartTrade && selectedItem.sellerId !== user.id"
                   size="large"
                   @click="openReport(selectedItem)"
                 >
@@ -909,6 +1013,7 @@ onMounted(async () => {
         :user="user"
         :categories="categoryRows"
         :status-names="statusNames"
+        :key="publishEditId"
         :edit-item-id="publishEditId"
         @profile="navigate('profile')"
       />
@@ -916,10 +1021,11 @@ onMounted(async () => {
         <div class="order-tabs">
           <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">通知中心</button>
           <button :class="{ active: messageTab === 'records' }" @click="messageTab = 'records'">交易与审核记录</button>
-          <button :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
+          <button v-if="canReadTrades" :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
         </div>
-        <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'" />
-        <NoticeInbox v-else-if="messageTab === 'records'" :key="user.id" />
+        <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'" @open-order="openNotifiedOrder" />
+        <NoticeInbox v-else-if="messageTab === 'records'" :key="user.id" @open-order="openNotifiedOrder"
+                     @supplement="id => router.push({ name: 'profile', query: { supplement: id } })" />
         <ConsultationInbox v-else :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
       </template>
       <template v-else-if="page === 'mine' && user">
@@ -937,21 +1043,19 @@ onMounted(async () => {
       </template>
       <template v-else-if="page === 'orders'">
         <section class="orders-card">
-          <div class="order-tabs">
-            <button :class="{ active: orderTab === 'all' }" @click="orderTab = 'all'">
-              全部订单
-              <i>{{ orderCounts.all }}</i>
-            </button>
-            <button :class="{ active: orderTab === 'pending' }" @click="orderTab = 'pending'">
-              待交付
-              <i>{{ orderCounts.pending }}</i>
-            </button>
-            <button :class="{ active: orderTab === 'completed' }" @click="orderTab = 'completed'">
-              已完成
-              <i>{{ orderCounts.completed }}</i>
-            </button>
+          <div class="order-side" aria-label="订单身份">
+            <button v-for="side in orderSides" :key="side.value" :aria-pressed="orderSide === side.value"
+                    @click="orderSide = side.value; orderTab = 'all'">{{ side.label }}</button>
           </div>
-          <el-button text :loading="orderLoading" @click="loadList('orders')">刷新订单</el-button>
+          <div class="order-filter-bar">
+            <label for="order-status">订单状态</label>
+            <select id="order-status" v-model="orderTab">
+              <option v-for="filter in orderFilters" :key="filter.value" :value="filter.value">
+                {{ filter.label }}（{{ orderCounts[filter.value] || 0 }}）
+              </option>
+            </select>
+            <el-button text :loading="orderLoading" @click="loadList('orders')">刷新订单</el-button>
+          </div>
           <div v-if="orderLoading" class="empty-state">正在读取订单…</div>
           <div v-else-if="!filteredOrders.length && !listError" class="empty-state orders-empty">
             <div class="empty-icon">{{ orderEmpty.icon }}</div>
@@ -965,11 +1069,15 @@ onMounted(async () => {
               <span>订单号 {{ order.id }}</span>
               <h3>{{ order.title }}</h3>
               <small>{{ order.date }} · {{ order.delivery }}</small>
+              <small v-if="order.status === 'PENDING_HANDOVER'">
+                已确认的交付约定：{{ displayTime(order.agreedDeliveryTime) || '时间待定' }} ·
+                {{ order.agreedDeliveryPlace || '地点待定' }}
+              </small>
             </div>
             <strong>¥{{ order.amount.toLocaleString() }}</strong>
-            <el-tag :type="order.statusType" effect="plain">{{ order.statusLabel }}</el-tag>
+            <el-tag :type="order.statusType" effect="plain">{{ orderProgress(order) }}</el-tag>
             <el-button type="primary" plain @click="openOrderDetail(order)">查看详情</el-button>
-            <el-button v-if="isCompletedOrder(order)" text @click="buyAgain(order)">
+            <el-button v-if="orderSide === 'buy' && isCompletedOrder(order)" text @click="buyAgain(order)">
               再次购买
             </el-button>
           </article>
@@ -978,26 +1086,28 @@ onMounted(async () => {
 
       <template v-else-if="page === 'profile'">
         <IdentityPanel :user="user" @updated="user = $event" />
-        <MyGovernance :user="user" />
+        <MyGovernance :key="route.fullPath" :user="user" :requested-report="typeof route.query.supplement === 'string' ? route.query.supplement : ''"
+                      @handled="router.replace({ name: 'profile' })" />
       </template>
       <template v-else-if="page === 'admin'">
         <section class="admin-page">
-          <div v-if="canAudit" class="form-card audit-card">
-            <div class="split-title">
+          <div v-if="canAudit" class="workbench-panel">
+            <header class="workbench-heading">
               <div>
-                <span class="eyebrow">MODERATION QUEUE</span>
                 <h2>商品审核</h2>
+                <p>领取待审核商品，查看图片和发布信息后决定是否上架。</p>
               </div>
-              <el-button @click="loadList('admin')">刷新队列</el-button>
-            </div>
-            <el-table :data="auditRows" style="width: 100%">
+              <el-button :loading="auditLoading" @click="loadList('admin')">刷新队列</el-button>
+            </header>
+            <el-table v-loading="auditLoading" :data="auditRows" row-key="id" :empty-text="listError ? '审核队列读取失败' : '暂无待审核商品'">
               <el-table-column label="商品" min-width="280">
                 <template #default="{ row }">
                   <div class="table-product">
-                    <ItemPhotos :id="row.id" :title="row.title" gallery />
+                    <ItemPhotos :id="row.id" :title="row.title" :revision="row.version" preview />
                     <span>
                       <b>{{ row.title }}</b>
                       <small>{{ row.category }} · ¥{{ row.price }}</small>
+                      <small>{{ conditions[row.itemCondition] || '成色未填写' }} · {{ deliveryMethods[row.deliveryMethod] || '交付方式未填写' }}</small>
                       <small>{{ row.description }}</small>
                     </span>
                   </div>
@@ -1042,12 +1152,7 @@ onMounted(async () => {
           <b>拾光校园</b>
           <p>让闲置物品，在校园里继续发光。</p>
         </div>
-        <div class="footer-links">
-          <span>关于拾光</span>
-          <span>交易须知</span>
-          <span>安全中心</span>
-          <span>联系管理员</span>
-        </div>
+        <FooterHelp @profile="navigate('profile')" />
         <small>© 2026 拾光校园 · 仅供校园教学演示</small>
       </div>
     </footer>

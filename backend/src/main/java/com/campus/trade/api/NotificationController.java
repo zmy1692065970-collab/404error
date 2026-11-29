@@ -23,6 +23,7 @@ public class NotificationController {
             String state,
             String reason,
             LocalDateTime createdAt,
+            boolean canSupplement,
             boolean read) {}
 
     @GetMapping
@@ -31,7 +32,11 @@ public class NotificationController {
         return ApiResponse.ok(
                 db.query(
                         """
-                        SELECT n.*, i.title FROM s1_notification n
+                        SELECT n.*, i.title, CASE WHEN r.status = 'PENDING' AND r.evidence_deadline >= ?
+                            AND (n.state = 'EVIDENCE_REQUIRED' OR (n.state = 'PENDING' AND n.reason LIKE '请在 %日内补充证据%')) THEN true ELSE false END AS can_supplement
+                        FROM s1_notification n
+                        LEFT JOIN report_ticket r ON n.entity_type = 'REPORT' AND n.entity_id = r.id
+                            AND r.reporter_id = n.recipient_id
                         LEFT JOIN order_ticket o ON n.entity_type = 'ORDER' AND o.id = n.entity_id
                         LEFT JOIN item i ON i.id = CASE WHEN n.entity_type = 'ITEM' THEN n.entity_id ELSE o.item_id END
                         WHERE n.recipient_id = ? AND n.id < ? ORDER BY n.id DESC LIMIT 50
@@ -45,7 +50,9 @@ public class NotificationController {
                                         rows.getString("state"),
                                         rows.getString("reason"),
                                         rows.getTimestamp("created_at").toLocalDateTime(),
+                                        rows.getBoolean("can_supplement"),
                                         rows.getTimestamp("read_at") != null),
+                        LocalDateTime.now(),
                         user.getName(),
                         before > 0 ? before : Long.MAX_VALUE));
     }

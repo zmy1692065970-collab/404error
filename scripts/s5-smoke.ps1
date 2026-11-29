@@ -257,9 +257,9 @@ catch
 
 try {
     $auditor = Invoke-Api -Method Post -Path '/api/auth/login' -Body @{ studentId = '90000002'; password = 'audit123' }
-    $claim = Invoke-Api -Method Put -Path "/api/review-queue/$itemId/claim" -Token $auditor.token
+    $claim = Invoke-Api -Method Put -Path "/api/review-queue/$itemId/claim" -Token $auditor.token -Body @{ expectedVersion = $submitted.version }
     Add-Step 'item.audit.claim' ($auditor.user.role -eq 'AUDITOR' -and $claim.claimedBy -eq $auditor.user.id) "role=$($auditor.user.role)"
-    Invoke-Api -Method Put -Path "/api/review-queue/$itemId/approve" -Token $auditor.token | Out-Null
+    Invoke-Api -Method Put -Path "/api/review-queue/$itemId/approve" -Token $auditor.token -Body @{ expectedVersion = $claim.version } | Out-Null
     $listed = Invoke-Api -Method Get -Path "/api/items/$itemId"
     Add-Step 'item.audit.approve' ($listed.status -eq 'LISTED') "status=$($listed.status)"
 } catch {

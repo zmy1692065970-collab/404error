@@ -85,6 +85,7 @@ public class ReportService {
 
         String reportedUser;
         String reportedItem = null;
+        String itemTitle = null;
         String targetTitle;
         if (targetType == ReportTarget.ITEM) {
             Item item =
@@ -95,6 +96,7 @@ public class ReportService {
                 throw BusinessError.rule("不能举报自己发布的商品");
             reportedUser = item.getSellerId();
             reportedItem = item.getId();
+            itemTitle = item.getTitle();
             targetTitle = "你发布的商品《" + item.getTitle() + "》";
         } else {
             UserAccount target =
@@ -114,6 +116,7 @@ public class ReportService {
         ticket.setTargetType(targetType);
         ticket.setReportedUserId(reportedUser);
         ticket.setReportedItemId(reportedItem);
+        ticket.setReportedItemTitle(itemTitle);
         ticket.setReportType(reportType.name());
         ticket.setDescription(description);
         ticket.setStatus(ReportStatus.PENDING);
@@ -156,6 +159,8 @@ public class ReportService {
     public ReportTicket claim(String id, String actor) {
         staff(actor, "仅审核员或管理员可领取举报");
         ReportTicket ticket = lock(id);
+        if (ticket.getEvidenceDeadline() != null)
+            throw BusinessError.conflict("请等待举报人补交证据后再领取");
         if (ticket.getStatus() != ReportStatus.PENDING)
             throw BusinessError.conflict("该举报当前不可领取");
         if (ticket.getClaimedBy() != null && !ticket.getClaimedBy().equals(actor))
@@ -171,20 +176,22 @@ public class ReportService {
     }
 
     /** ST-35：证据不足退回待受理，并给出 3 日补充期限。 */
-    public ReportTicket requestEvidence(String id, String actor) {
+    public ReportTicket requestEvidence(String id, String actor, String reason) {
         requireRole(actor, Role.AUDITOR, "仅审核员可要求补充证据");
         ReportTicket ticket = lock(id);
         if (ticket.getStatus() != ReportStatus.VERIFYING || !actor.equals(ticket.getClaimedBy()))
             throw BusinessError.conflict("请先领取该举报");
+        String text = requireText(reason, 1, 300, "请说明缺少哪些证据，最多 300 字");
+        ticket.setEvidenceRequestReason(text);
         ticket.setClaimedBy(null);
         ticket.setClaimedAt(null);
         ticket.setEvidenceDeadline(LocalDateTime.now().plusDays(SUPPLEMENT_DAYS));
-        move(ticket, ReportStatus.PENDING, actor, "证据不足，退回补充");
+        move(ticket, ReportStatus.PENDING, actor, "要求补充证据：" + text);
         notifier.notify(
                 ticket.getReporterId(),
                 id,
-                "PENDING",
-                "举报证据不足，请在 " + SUPPLEMENT_DAYS + " 日内重新提交补充证据，逾期将驳回。");
+                "EVIDENCE_REQUIRED",
+                "请在 " + SUPPLEMENT_DAYS + " 日内补充证据，逾期将驳回。审核员说明：" + text);
         return ticket;
     }
 
@@ -759,6 +766,10 @@ public class ReportService {
                 ticket.getDescription(),
                 ticket.getResolutionReason(),
                 ticket.getEvidenceDeadline(),
+                ticket.getStatus() == ReportStatus.PENDING
+                        && ticket.getEvidenceDeadline() != null
+                        && !ticket.getEvidenceDeadline().isBefore(LocalDateTime.now()),
+                ticket.getEvidenceRequestReason(),
                 ticket.getCreatedAt(),
                 ticket.getResolvedAt());
     }

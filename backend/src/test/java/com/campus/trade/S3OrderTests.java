@@ -339,6 +339,22 @@ class S3OrderTests {
     }
 
     @Test
+    void rejectionAndExpiryReleaseTheSameReservationOnlyOnce() throws Exception {
+        Actor seller = actor("Seller"), buyer = actor("Buyer");
+        String item = listed(seller);
+        String id = success(request(buyer, POST, "", key(), orderBody(item))).required("id").asText();
+        db.update("UPDATE order_ticket SET created_at=? WHERE id=?", LocalDateTime.now().minusHours(25), id);
+        List<Integer> outcomes = race(List.of(
+                () -> request(seller, PUT, "/" + id + "/reject", key(), Map.of("reason", "卖家无法交付"))
+                        .getStatusCode().value(),
+                () -> orderService.cancelIfExpired(id, LocalDateTime.now()) ? 200 : 409));
+        assertEquals(List.of(200, 409), outcomes.stream().sorted().toList());
+        assertEquals(ItemStatus.LISTED, items.findById(item).orElseThrow().getStatus());
+        assertEquals(1, count("SELECT count(*) FROM state_transition_log WHERE entity_id=? AND next_state='CANCELLED'", id));
+        assertEquals(1, count("SELECT count(*) FROM state_transition_log WHERE entity_id=? AND next_state='LISTED' AND previous_state='RESERVED'", item));
+    }
+
+    @Test
     void cancellationRollsBackWhenReservedStockHasChanged() {
         Actor seller = actor("Seller");
         Actor buyer = actor("Buyer");
@@ -491,6 +507,27 @@ class S3OrderTests {
         assertEquals(201, fresh.getStatusCode().value());
         assertNotEquals(id, success(fresh).required("id").asText());
         assertEquals(fresh.getBody(), request(buyer, POST, "", shared, newBody).getBody());
+    }
+
+    @Test
+    void buyerReadsSellersRevisedMeetingAfterConfirmingThroughThePageEndpoint() {
+        Actor seller = actor("Seller");
+        Actor buyer = actor("Buyer");
+        String itemId = listed(seller);
+        String orderId = success(request(buyer, POST, "", key(), orderBody(itemId))).required("id").asText();
+        LocalDateTime time = LocalDateTime.now().plusDays(4).withNano(0);
+        var meeting = Map.of("agreedDeliveryPlace", "教学楼南门", "agreedDeliveryTime", time.toString());
+
+        success(request(seller, POST, "/" + orderId + "/seller-confirm", null, meeting));
+
+        // 买家刷新订单页会重新读取列表，必须能看到卖家确认后的时间和地点。
+        JsonNode list = success(request(buyer, GET, "", null, null));
+        assertEquals(1, list.size());
+        JsonNode saved = list.get(0);
+        assertEquals(orderId, saved.required("id").asText());
+        assertEquals("PENDING_HANDOVER", saved.required("status").asText());
+        assertEquals("教学楼南门", saved.required("agreedDeliveryPlace").asText());
+        assertEquals(time, LocalDateTime.parse(saved.required("agreedDeliveryTime").asText()));
     }
 
     @Test

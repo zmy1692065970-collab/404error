@@ -215,12 +215,37 @@ class GovernanceTests {
                         post("/api/admin/reports/" + reportId + "/claim")
                                 .header("Authorization", auditor.header()))
                 .andExpect(status().isOk());
-        mvc.perform(
-                        post("/api/admin/reports/" + reportId + "/request-evidence")
-                                .header("Authorization", auditor.header()))
+        String reason = "请补充商品页面中标注亮度档位的截图。";
+        String endpoint = "/api/admin/reports/" + reportId + "/request-evidence";
+        for (String invalid : java.util.List.of("  ", "字".repeat(301))) {
+            mvc.perform(post(endpoint).header("Authorization", auditor.header())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(Map.of("reason", invalid))))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post(endpoint).header("Authorization", auditor.header())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("reason", reason))))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reportedItemTitle").value(item.getTitle()))
+                .andExpect(jsonPath("$.data.evidenceRequestReason").value(reason))
                 .andExpect(jsonPath("$.data.status").value("PENDING"))
                 .andExpect(jsonPath("$.data.evidenceDeadline").isNotEmpty());
+
+        mvc.perform(get("/api/reports/" + reportId).header("Authorization", reporter.header()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.evidenceRequestReason").value(reason))
+                .andExpect(jsonPath("$.data.canSupplement").value(true));
+        String actionable = "$.data[?(@.canSupplement == true)].targetId";
+        mvc.perform(get("/api/me/notifications").header("Authorization", reporter.header()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(actionable, org.hamcrest.Matchers.contains(reportId)));
+        Integer notices = db.queryForObject(
+                "SELECT count(*) FROM s1_notification WHERE recipient_id=? AND entity_id=? AND reason LIKE ?",
+                Integer.class, reporter.userId(), reportId, "%" + reason + "%");
+        assertEquals(1, notices);
+        mvc.perform(post("/api/admin/reports/" + reportId + "/claim").header("Authorization", auditor.header()))
+                .andExpect(status().isConflict());
 
         // ST-35：举报人在期限内补交证据后回到待受理，可被重新领取。
         mvc.perform(
@@ -232,7 +257,11 @@ class GovernanceTests {
                                                 + evidenceRow(reporter.userId())
                                                 + "\"]}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("PENDING"));
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.canSupplement").value(false));
+        mvc.perform(get("/api/me/notifications").header("Authorization", reporter.header()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(actionable).isEmpty());
 
         mvc.perform(
                         post("/api/admin/reports/" + reportId + "/claim")

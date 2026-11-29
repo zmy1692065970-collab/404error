@@ -61,9 +61,13 @@ public class AdminGovernanceController {
         return ApiResponse.ok(reports.claim(id, actor.getName()));
     }
 
+    public record EvidenceRequest(String reason) {}
+
     @PostMapping("/reports/{id}/request-evidence")
-    public ApiResponse<?> requestEvidence(Authentication actor, @PathVariable String id) {
-        return ApiResponse.ok(reports.requestEvidence(id, actor.getName()));
+    @PreAuthorize("hasRole('AUDITOR')")
+    public ApiResponse<?> requestEvidence(
+            Authentication actor, @PathVariable String id, @RequestBody EvidenceRequest request) {
+        return ApiResponse.ok(reports.requestEvidence(id, actor.getName(), request.reason()));
     }
 
     @PostMapping("/reports/{id}/suggestion")

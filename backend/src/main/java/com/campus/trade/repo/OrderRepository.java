@@ -9,6 +9,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public interface OrderRepository extends JpaRepository<OrderTicket, String> {
+    @Query("select o.itemId from OrderTicket o where o.id = :id")
+    java.util.Optional<String> itemIdOf(String id);
+
     @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from OrderTicket o where o.id = :id")
     java.util.Optional<OrderTicket> lockOrder(String id);

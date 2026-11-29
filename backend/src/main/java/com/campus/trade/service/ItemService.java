@@ -75,6 +75,16 @@ public class ItemService {
         return result;
     }
 
+    public record MarketPage(List<Item> items, long total, int page, int pageSize) {}
+
+    public MarketPage searchPage(MarketSearch filters, int page, int pageSize) {
+        if (page < 1 || pageSize < 1 || pageSize > 100 || (long) (page - 1) * pageSize > Integer.MAX_VALUE)
+            throw BusinessError.input("页码必须大于零且在有效范围内，每页可显示 1 至 100 件商品");
+        var result = items.findAll(filters.listedItems(), org.springframework.data.domain.PageRequest.of(page - 1, pageSize));
+        addSellerProfiles(result.getContent());
+        return new MarketPage(result.getContent(), result.getTotalElements(), page, pageSize);
+    }
+
     private void addSellerProfiles(List<Item> result) {
         if (result.isEmpty()) return;
         Set<String> ids = new HashSet<>();
@@ -166,9 +176,9 @@ public class ItemService {
     }
 
     private Item owned(String id, String seller) {
+        verifiedSeller(seller);
         Item item = locked(id);
         if (!item.getSellerId().equals(seller)) throw BusinessError.forbidden("仅卖家本人可操作");
-        verifiedSeller(seller);
         return item;
     }
 
@@ -280,9 +290,15 @@ public class ItemService {
         return items.findByStatusOrderByCreatedAtDesc(ItemStatus.PENDING_REVIEW);
     }
 
-    private Item reviewable(String id, String actor) {
+    private Item reviewable(String id, String actor, Long expectedVersion, boolean approving) {
         if (!isReviewer(actor)) throw BusinessError.forbidden("仅审核员可处理");
+        if (expectedVersion == null || expectedVersion < 0) throw BusinessError.input("请提供待审商品版本");
+        if (approving) {
+            // 只查询不可变的卖家 ID，按账号、商品的顺序加锁后再读取待审状态。
+            verifiedSeller(items.sellerIdOf(id).orElseThrow(() -> BusinessError.missing("商品不存在")));
+        }
         Item item = locked(id);
+        if (item.getVersion() != expectedVersion) throw BusinessError.conflict("商品已更新，请刷新后重新审核");
         if (item.getSellerId().equals(actor)) throw BusinessError.forbidden("禁止审核本人商品");
         if (item.getStatus() != ItemStatus.PENDING_REVIEW)
             throw BusinessError.conflict("商品不在待审核状态");
@@ -291,20 +307,19 @@ public class ItemService {
         return item;
     }
 
-    public Item claim(String id, String actor) {
-        Item item = reviewable(id, actor);
+    public Item claim(String id, String actor, Long expectedVersion) {
+        Item item = reviewable(id, actor, expectedVersion, false);
         item.setClaimedBy(actor);
         return item;
     }
 
     public Item audit(String id, String actor, AuditRequest request) {
-        Item item = reviewable(id, actor);
+        Item item = reviewable(id, actor, request.expectedVersion(), request.approved());
         if (!actor.equals(item.getClaimedBy())) throw BusinessError.conflict("请先领取审核任务");
         String reason = request.approved() ? null : clean(request.rejectReason());
         if (!request.approved() && (reason == null || reason.length() > 255))
             throw BusinessError.input("请填写不超过 255 字的驳回理由");
         if (request.approved()) {
-            verifiedSeller(item.getSellerId());
             checkCapacity(item);
             item.setListedAt(LocalDateTime.now());
         } else {
