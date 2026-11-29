@@ -8,6 +8,8 @@ const application = ref(null)
 const queue = ref([])
 const ticket = ref('')
 const campusEmail = ref('')
+const emailField = ref(null)
+const emailCode = ref('')
 const profile = ref({})
 const busy = ref(false)
 const feedback = ref('')
@@ -91,9 +93,19 @@ watch(
   },
   { immediate: true }
 )
+// 换邮箱、切换申请或离开降级流程时，清除上一轮输入的验证码。
+watch([campusEmail, () => application.value?.id, () => application.value?.fallbackAvailable], () => {
+  emailCode.value = ''
+})
+function sendEmailCode() {
+  if (!emailField.value?.reportValidity()) return
+  const path = '/auth/applications/' + application.value.id + '/fallback/code'
+  const email = campusEmail.value
+  act(() => post(path, { email }), '验证码已发送，请查收校园邮箱。')
+}
 function requestFallback() {
   const path = '/auth/applications/' + application.value.id + '/fallback'
-  act(() => post(path, { email: campusEmail.value }), '已提交人工核对')
+  act(() => post(path, { email: campusEmail.value, code: emailCode.value }), '邮箱已验证，申请已提交人工核对。')
 }
 function review(id, approved) {
   const path = '/auth/applications/' + id + '/review'
@@ -161,16 +173,20 @@ function save() {
         /></label>
         <button :disabled="busy">提交核验</button>
       </form>
-      <form v-if="application.fallbackAvailable" @submit.prevent="requestFallback">
-        <h3>降级认证（信任强度较低）</h3>
-        <label
-          >校园邮箱（{{ application.emailDomain }}）<input
-            v-model.trim="campusEmail"
-            type="email"
-            required
-            maxlength="180"
-        /></label>
-        <button :disabled="busy">申请人工核对</button>
+      <form v-if="application.fallbackAvailable" class="email-verification" @submit.prevent="requestFallback">
+        <h3>使用校园邮箱认证</h3>
+        <label>
+          校园邮箱（{{ application.emailDomain }}）
+          <input ref="emailField" v-model.trim="campusEmail" type="email" autocomplete="email"
+                 required :disabled="busy" maxlength="180" />
+        </label>
+        <button type="button" :disabled="busy || !campusEmail" @click="sendEmailCode">发送验证码</button>
+        <label>
+          邮箱验证码
+          <input v-model.trim="emailCode" type="text" inputmode="numeric" autocomplete="one-time-code"
+                 pattern="[0-9]{6}" maxlength="6" placeholder="6 位数字" required :disabled="busy" />
+        </label>
+        <button :disabled="busy || !campusEmail || !/^[0-9]{6}$/.test(emailCode)">验证并提交人工核对</button>
       </form>
     </template>
     <template v-if="reviewer"
@@ -202,6 +218,9 @@ form {
   align-items: end;
   gap: 0.7rem;
   flex-wrap: wrap;
+}
+.email-verification h3 {
+  flex-basis: 100%;
 }
 header {
   justify-content: space-between;

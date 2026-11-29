@@ -12,6 +12,11 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.*;
 import java.util.*;
 
@@ -24,6 +29,10 @@ public class VerificationService {
     private final TransactionTemplate tx;
     private final boolean fallback;
     private final String domain;
+    private final CampusCodeMailer mailer;
+    private final JdbcTemplate db;
+    private final PrivateFields crypto;
+    private final SecureRandom random = new SecureRandom();
 
     public VerificationService(
             UserRepository users,
@@ -31,6 +40,9 @@ public class VerificationService {
             CampusIdentityAdapter adapter,
             StateHistory history,
             TransactionTemplate tx,
+            CampusCodeMailer mailer,
+            JdbcTemplate db,
+            PrivateFields crypto,
             @Value("${app.identity.fallback-enabled:false}") boolean fallback,
             @Value("${app.identity.email-domain:}") String domain) {
         this.users = users;
@@ -38,6 +50,9 @@ public class VerificationService {
         this.adapter = adapter;
         this.history = history;
         this.tx = tx;
+        this.mailer = mailer;
+        this.db = db;
+        this.crypto = crypto;
         this.fallback = fallback;
         this.domain = domain;
     }
@@ -124,6 +139,9 @@ public class VerificationService {
         } else if (app.getStage() != INVALID && app.getStage() != UNAVAILABLE) {
             throw conflict("已有认证申请正在处理");
         }
+        app.clearEmailCode();
+        app.setEmail(null);
+        app.setEmailVerifiedAt(null);
         app.setSource(adapter.source());
         app.setAttempt(app.getAttempt() + 1);
         app.setLastAttemptAt(LocalDateTime.now());
@@ -179,22 +197,87 @@ public class VerificationService {
         } else stage(app, INVALID, actor, "材料核对未通过，请重新提交");
     }
 
-    public Status fallback(String id, String applicationId, String email) {
-        return tx.execute(
-                s -> {
-                    var u = lock(id);
-                    eligible(u);
-                    var app = latest(id);
-                    if (app == null || !app.getId().equals(applicationId)) throw missing("申请不存在");
-                    if (!view(app).fallbackAvailable()) throw conflict("当前申请不支持降级认证");
-                    if (!email.toLowerCase(Locale.ROOT)
-                            .endsWith("@" + domain.toLowerCase(Locale.ROOT)))
-                        throw input("请使用指定校园域名的邮箱");
-                    app.setEmail(email);
-                    app.setSource("MANUAL_FALLBACK");
-                    stage(app, MANUAL, id, "申请校园邮箱人工核对");
-                    return view(app);
-                });
+    private AuthApplication fallbackApplication(String owner, String applicationId) {
+        var user = lock(owner);
+        eligible(user);
+        var app = latest(owner);
+        if (app == null || !app.getId().equals(applicationId)) throw missing("申请不存在");
+        if (!view(app).fallbackAvailable() || user.getAccountStatus() != AccountStatus.VERIFYING
+                || !LocalDateTime.now().isBefore(deadline(app.getUnavailableSince())))
+            throw conflict("当前申请不支持降级认证");
+        return app;
+    }
+
+    private String campusAddress(String email) {
+        int at = email.indexOf('@');
+        if (at <= 0 || !email.substring(at + 1).equalsIgnoreCase(domain))
+            throw input("请使用指定校园域名的邮箱");
+        return email.substring(0, at + 1) + domain.toLowerCase(Locale.ROOT);
+    }
+
+    private String digest(AuthApplication app, String address, String code) {
+        return crypto.index(String.join("|", "campus-email-code-v1", app.getId(), app.getUserId(),
+                Integer.toString(app.getAttempt()), address, code));
+    }
+
+    // The caller holds the account lock, including across application or address changes.
+    private void reserveSend(String owner, LocalDateTime now) {
+        db.update("delete from campus_email_send where user_id=? and sent_at<=?", owner, now.minusHours(1));
+        var recent = db.queryForList("select sent_at from campus_email_send where user_id=? order by sent_at desc",
+                LocalDateTime.class, owner);
+        if (recent.size() >= 5 || (!recent.isEmpty() && recent.get(0).isAfter(now.minusSeconds(60))))
+            throw conflict("验证码发送过于频繁，请稍后重试");
+        db.update("insert into campus_email_send(user_id,sent_at) values(?,?)", owner, now);
+    }
+
+    public Status sendCode(String owner, String applicationId, String email) {
+        String address = campusAddress(email);
+        String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
+        String reserved = tx.execute(s -> {
+            var app = fallbackApplication(owner, applicationId);
+            var now = LocalDateTime.now();
+            reserveSend(owner, now);
+            app.setEmail(address);
+            app.setEmailCodeDigest(digest(app, address, code));
+            app.setEmailCodeExpiresAt(now.plusMinutes(10));
+            app.setEmailCodeAttempts(0);
+            return app.getEmailCodeDigest();
+        });
+        try {
+            mailer.deliver(address, code);
+        } catch (RuntimeException failure) {
+            tx.executeWithoutResult(s -> {
+                lock(owner);
+                var app = latest(owner);
+                if (app != null && reserved.equals(app.getEmailCodeDigest())) app.clearEmailCode();
+            });
+            throw external("校园邮件无法投递，请稍后重试");
+        }
+        return status(owner);
+    }
+
+    public Status fallback(String owner, String applicationId, String email, String code) {
+        String address = campusAddress(email);
+        Status result = tx.execute(s -> {
+            var app = fallbackApplication(owner, applicationId);
+            var now = LocalDateTime.now();
+            if (app.getEmailCodeDigest() == null || !now.isBefore(app.getEmailCodeExpiresAt()))
+                return null;
+            if (!MessageDigest.isEqual(app.getEmailCodeDigest().getBytes(StandardCharsets.US_ASCII),
+                    digest(app, address, code).getBytes(StandardCharsets.US_ASCII))) {
+                app.setEmailCodeAttempts(app.getEmailCodeAttempts() + 1);
+                if (app.getEmailCodeAttempts() >= 5) app.clearEmailCode();
+                return null;
+            }
+            app.clearEmailCode();
+            app.setEmailVerifiedAt(now);
+            app.setSource("MANUAL_FALLBACK");
+            stage(app, MANUAL, owner, "校园邮箱验证码已核对，等待人工审核");
+            return view(app);
+        });
+        // Return the error after committing the failed-attempt counter.
+        if (result == null) throw input("验证码无效或已过期");
+        return result;
     }
 
     private void reviewer(String id) {
@@ -233,6 +316,7 @@ public class VerificationService {
                     if (app == null
                             || !app.getId().equals(applicationId)
                             || app.getStage() != MANUAL
+                            || app.getEmailVerifiedAt() == null
                             || u.getAccountStatus() != AccountStatus.VERIFYING)
                         throw conflict("申请状态已变更");
                     if (approved) approve(app, u, actor);

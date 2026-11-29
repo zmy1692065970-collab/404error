@@ -36,6 +36,18 @@ public class AuthApplication {
     @Column(length = 1024)
     private String email;
 
+    @Column(length = 64)
+    private String emailCodeDigest;
+    private LocalDateTime emailCodeExpiresAt;
+    private int emailCodeAttempts;
+    private LocalDateTime emailVerifiedAt;
+
+    public void clearEmailCode() {
+        emailCodeDigest = null;
+        emailCodeExpiresAt = null;
+        emailCodeAttempts = 0;
+    }
+
     private int failures;
     private int attempt;
     private LocalDateTime unavailableSince;
