@@ -14,6 +14,7 @@ public record ReportSummary(
         String description,
         String resolutionReason,
         LocalDateTime evidenceDeadline,
+        boolean canSupplement,
         String evidenceRequestReason,
         LocalDateTime createdAt,
         LocalDateTime resolvedAt) {}

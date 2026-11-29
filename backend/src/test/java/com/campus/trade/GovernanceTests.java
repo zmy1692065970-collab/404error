@@ -227,13 +227,19 @@ class GovernanceTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(Map.of("reason", reason))))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reportedItemTitle").value(item.getTitle()))
                 .andExpect(jsonPath("$.data.evidenceRequestReason").value(reason))
                 .andExpect(jsonPath("$.data.status").value("PENDING"))
                 .andExpect(jsonPath("$.data.evidenceDeadline").isNotEmpty());
 
         mvc.perform(get("/api/reports/" + reportId).header("Authorization", reporter.header()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.evidenceRequestReason").value(reason));
+                .andExpect(jsonPath("$.data.evidenceRequestReason").value(reason))
+                .andExpect(jsonPath("$.data.canSupplement").value(true));
+        String actionable = "$.data[?(@.canSupplement == true)].targetId";
+        mvc.perform(get("/api/me/notifications").header("Authorization", reporter.header()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(actionable, org.hamcrest.Matchers.contains(reportId)));
         Integer notices = db.queryForObject(
                 "SELECT count(*) FROM s1_notification WHERE recipient_id=? AND entity_id=? AND reason LIKE ?",
                 Integer.class, reporter.userId(), reportId, "%" + reason + "%");
@@ -251,7 +257,11 @@ class GovernanceTests {
                                                 + evidenceRow(reporter.userId())
                                                 + "\"]}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("PENDING"));
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.canSupplement").value(false));
+        mvc.perform(get("/api/me/notifications").header("Authorization", reporter.header()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(actionable).isEmpty());
 
         mvc.perform(
                         post("/api/admin/reports/" + reportId + "/claim")

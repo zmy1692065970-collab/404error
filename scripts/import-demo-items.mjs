@@ -1,24 +1,9 @@
 import { demoItems } from '../frontend/src/data/demo.js'
 
-// 只向本机演示服务发送演示账号凭据。
-const port = Number(process.argv[2] || 8081)
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('请输入有效的后端端口')
-const base = 'http://127.0.0.1:' + port + '/api'
+import { request } from './demo-api.mjs'
+
 const categories = { 数码电子: 'cat-electronics', 书籍教材: 'cat-textbook', 生活用品: 'cat-daily', 运动户外: 'cat-sports' }
 const conditions = { '9成新': 'LIKE_NEW', '95新': 'LIKE_NEW', '8成新': 'LIGHTLY_USED', '8.5成新': 'LIGHTLY_USED' }
-
-async function request(path, method = 'GET', token, body) {
-  const headers = {}
-  if (token) headers.Authorization = 'Bearer ' + token
-  if (body && !(body instanceof FormData)) {
-    headers['Content-Type'] = 'application/json'
-    body = JSON.stringify(body)
-  }
-  const response = await fetch(base + path, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(30000) })
-  const result = await response.json()
-  if (!response.ok || result.code !== 0) throw new Error(method + ' ' + path + '：' + (result.message || response.status))
-  return result.data
-}
 
 async function importItem(sample, seller, auditor, existing) {
   const description = sample.description + '\n交付地点：' + sample.location + '。课程演示商品，配图为示意图。'

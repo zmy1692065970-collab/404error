@@ -20,6 +20,10 @@ public class ReportTicket {
     private String reportedUserId;
     private String reportedItemId;
 
+    /** 举报提交时的商品名，保留审核时所指的商品。 */
+    @Column(length = 40)
+    private String reportedItemTitle;
+
     @Enumerated(EnumType.STRING)
     private ReportTarget targetType;
 

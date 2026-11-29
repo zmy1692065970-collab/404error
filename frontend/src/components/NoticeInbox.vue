@@ -1,6 +1,8 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { api } from '../api/client'
+const emit = defineEmits(['open-order', 'supplement'])
+const typeNames = { REPORT: '举报', ITEM: '商品', ORDER: '订单', ACCOUNT: '账号' }
 const notices = ref([]),
   error = ref(''),
   busy = ref(false),
@@ -11,7 +13,8 @@ const names = {
   VERIFIED: '认证通过',
   UNVERIFIED: '未认证',
   ACTIVE: '已认证',
-  PENDING: '审核中',
+  EVIDENCE_REQUIRED: '要求补充证据',
+  PENDING: '待处理',
   VERIFYING: '审核中',
   PENDING_SELLER_CONFIRM: '待卖家确认',
   RETURNING: '退货中',
@@ -43,6 +46,10 @@ async function mark(n) {
     error.value = e.message
   }
 }
+async function openNotice(n, action) {
+  if (!n.read) await mark(n)
+  emit(action, n.targetId)
+}
 onMounted(() => load())
 </script>
 <template>
@@ -56,12 +63,16 @@ onMounted(() => load())
     <article v-for="n in notices" :key="n.id" class="notice">
       <div>
         <strong v-if="n.type === 'ORDER'">订单 · {{ n.title || n.targetId }}</strong>
-        <strong v-else>{{ n.type === 'ITEM' ? n.title : '学生认证' }}</strong>
+        <strong v-else>{{ n.type === 'ITEM' && n.title ? n.title : typeNames[n.type] || '业务记录' }}</strong>
         · {{ names[n.state] || n.state }}
         <p v-if="n.reason">{{ n.reason }}</p>
         <small>{{ n.createdAt.replace('T', ' ').slice(0, 16) }}</small>
       </div>
-      <el-button v-if="!n.read" link @click="mark(n)">标为已读</el-button>
+      <div>
+        <el-button v-if="n.type === 'ORDER'" link type="primary" @click="openNotice(n, 'open-order')">查看订单</el-button>
+        <el-button v-if="n.canSupplement" link type="primary" @click="openNotice(n, 'supplement')">去补充证据</el-button>
+        <el-button v-if="!n.read" link @click="mark(n)">标为已读</el-button>
+      </div>
     </article>
     <el-button v-if="more" :disabled="busy" @click="load(true)">查看更早通知</el-button>
   </section>
