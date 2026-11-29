@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { api } from '../api/client'
 
 const props = defineProps({ id: String, title: String, gallery: Boolean, preview: Boolean, revision: Number })
+const emit = defineEmits(['cover'])
 const images = ref([])
 const failed = ref(false)
 const previewIndex = ref(null)
@@ -19,7 +20,10 @@ watch(
     if (!id) return
     try {
       const result = await api.request('/items/' + id + '/images')
-      if (current) images.value = result
+      if (current) {
+        images.value = result
+        if (result[0]?.url) emit('cover', result[0].url)
+      }
     } catch {
       if (current) failed.value = true
     }

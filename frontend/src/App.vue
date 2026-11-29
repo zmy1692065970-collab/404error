@@ -14,6 +14,7 @@ import OrderAppointment from './components/OrderAppointment.vue'
 import NoticeInbox from './components/NoticeInbox.vue'
 import NotificationCenter from './views/NotificationCenter.vue'
 import ReportDialog from './components/ReportDialog.vue'
+import FooterHelp from './components/FooterHelp.vue'
 import MyGovernance from './components/MyGovernance.vue'
 import DisputeWorkbench from './components/DisputeWorkbench.vue'
 import GovernanceWorkbench from './components/GovernanceWorkbench.vue'
@@ -98,6 +99,15 @@ const favoriteLoading = ref(false)
 const favoriteError = ref('')
 let favoriteRevision = 0
 const items = ref([])
+// 精选复用商品列表已取得的照片。
+const covers = ref({})
+const featured = computed(() => {
+  if (loading.value || Object.keys(marketQuery.value).length) return null
+  const photographed = items.value.filter(item => covers.value[item.id])
+  return photographed.find(item => !item.title.startsWith('【工作台测试】')) || photographed[0]
+})
+const appliedAdvancedFilters = computed(() => ['minPrice', 'maxPrice', 'condition', 'delivery']
+  .filter(key => marketQuery.value[key]).length)
 const orders = ref([])
 const orderTab = ref('all')
 const selectedOrderId = ref(null)
@@ -257,11 +267,6 @@ function resetFilters() {
   query.value = activeCategory.value = minPrice.value = maxPrice.value = ''
   condition.value = delivery.value = ''
   sortBy.value = 'newest'
-  applyFilters()
-}
-
-function quickSearch(key) {
-  query.value = key
   applyFilters()
 }
 
@@ -660,6 +665,7 @@ async function loadRemote(restoreScroll = false) {
       await router.replace(pageLocation(lastPage))
       return
     }
+    covers.value = {}
     items.value = data.items.map(marketItem)
   } catch (error) {
     if (revision !== marketRevision) return
@@ -769,6 +775,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item @click="navigate('profile')">个人中心</el-dropdown-item>
+                <el-dropdown-item v-if="studentView" @click="navigate('mine')">我的商品</el-dropdown-item>
                 <el-dropdown-item v-if="studentView" @click="navigate('favorites')">我的收藏</el-dropdown-item>
                 <el-dropdown-item v-if="canGovern" @click="navigate('admin')">
                   治理工作台
@@ -797,75 +804,41 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
         <el-button @click="loadList(page)">重试</el-button>
       </el-alert>
       <template v-if="page === 'home'">
-        <section class="hero">
-          <div class="hero-copy">
-            <span class="eyebrow">CAMPUS MARKETPLACE · 2026</span>
-            <h1>
-              让闲置物品
-              <br />
-              <em>遇见对的人。</em>
-            </h1>
-            <p>同校交易，面对面交付。把用不到的好东西，留给真正需要它的人。</p>
-            <div class="hero-search">
+        <section class="collection-intro" :class="{ 'with-feature': featured }">
+          <div class="collection-copy">
+            <h1>校园选物<span aria-hidden="true">.</span></h1>
+            <p>逛逛同学们正在转让的教材、数码和生活好物。</p>
+            <form class="collection-search" role="search" @submit.prevent="applyFilters">
               <el-icon><Search /></el-icon>
-              <input
-                v-model="query"
-                placeholder="搜索商品、教材、生活用品…"
-                @keyup.enter="applyFilters"
-              />
-              <button @click="applyFilters">搜索</button>
-            </div>
-            <div class="quick-search">
-              <span>大家都在搜：</span>
-              <button
-                v-for="key in ['考研资料', '宿舍好物', '数码电子']"
-                :key="key"
-                @click="quickSearch(key)"
-              >
-                {{ key }}
-              </button>
-            </div>
+              <input v-model="query" type="search" aria-label="搜索在售商品" placeholder="搜索商品或教材" />
+              <button type="submit">搜索</button>
+            </form>
           </div>
+          <button v-if="featured" class="feature-product" @click="openItem(featured)">
+            <img :src="covers[featured.id]" :alt="featured.title" @error="delete covers[featured.id]" />
+            <span class="feature-caption">
+              <small>本期选物 · {{ featured.category }}</small>
+              <strong>{{ featured.title }}</strong>
+              <span>¥{{ featured.price.toLocaleString() }} <el-icon><Right /></el-icon></span>
+            </span>
+          </button>
         </section>
-        <section class="market-layout">
-          <aside class="category-panel">
-            <div class="panel-label">发现好物</div>
-            <button
-              v-for="category in categories"
-              :key="category.id"
-              :class="{ selected: activeCategory === category.id }"
-              @click="selectCategory(category.id)"
-            >
-              <span class="cat-icon">{{ category.id ? category.name.slice(0, 1) : '✦' }}</span>
-              {{ category.name }}
-              <el-icon v-if="activeCategory === category.id"><ArrowRight /></el-icon>
-            </button>
-            <div v-if="studentView" class="aside-card">
-              <span>想让闲置变现？</span>
-              <b>发布一件商品</b>
-              <button @click="navigate('publish')">
-                开始发布
-                <el-icon><ArrowRight /></el-icon>
-              </button>
-            </div>
-          </aside>
+        <section class="collection-market">
+          <nav class="collection-categories" aria-label="商品分类">
+            <button v-for="category in categories" :key="category.id" :aria-pressed="activeCategory === category.id"
+                    @click="selectCategory(category.id)">{{ category.id ? category.name : '全部商品' }}</button>
+          </nav>
           <section class="listing">
             <div class="section-toolbar">
-              <div>
-                <span class="eyebrow">
-                  {{ activeCategory ? categoryName(activeCategory) : '校园新鲜货' }}
-                </span>
-                <h2>
-                  {{ appliedQuery ? `“${appliedQuery}”的搜索结果` : '刚刚上新' }}
-                  <small>{{ marketTotal }} 件</small>
-                </h2>
-              </div>
-              <el-select v-model="sortBy" size="large" class="sort-select" @change="applyFilters">
+              <h2>{{ appliedQuery ? '“' + appliedQuery + '”的搜索结果' : activeCategory ? categoryName(activeCategory) : '在售好物' }} <small>{{ marketTotal }} 件</small></h2>
+              <el-select v-model="sortBy" aria-label="商品排序" class="sort-select" @change="applyFilters">
                 <el-option label="最新发布" value="newest" />
                 <el-option label="价格最低" value="priceAsc" />
                 <el-option label="价格最高" value="priceDesc" />
               </el-select>
             </div>
+            <details class="collection-filter" :open="appliedAdvancedFilters > 0">
+              <summary><el-icon><Operation /></el-icon> 按价格、成色和交付方式筛选 <b v-if="appliedAdvancedFilters">{{ appliedAdvancedFilters }}</b></summary>
             <form class="market-filters" @submit.prevent="applyFilters">
               <label>最低价（元）<input v-model="minPrice" type="number" min="0" step="0.01" placeholder="不限" /></label>
               <label>最高价（元）<input v-model="maxPrice" type="number" min="0" step="0.01" placeholder="不限" /></label>
@@ -874,6 +847,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
               <el-button native-type="submit" type="primary" plain>筛选</el-button>
               <el-button @click="resetFilters">重置</el-button>
             </form>
+            </details>
             <div v-if="marketError" class="empty-state">
               {{ marketError }}
               <el-button @click="loadRemote">重试</el-button>
@@ -893,23 +867,27 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
                 @click="openItem(item)"
               >
                 <div class="item-image">
-                  <ItemPhotos :id="item.id" :title="item.title" />
-                  <span class="condition">{{ item.condition }}</span>
-                  <button
-                    v-if="!user || canStartTrade || (canReadTrades && favoriteIds.has(item.id))"
-                    class="heart"
-                    :class="{ liked: favoriteIds.has(item.id) }"
-                    @click.stop="toggleFavorite(item)"
-                  >
-                    <el-icon>
-                      <StarFilled v-if="favoriteIds.has(item.id)" />
-                      <Star v-else />
-                    </el-icon>
-                  </button>
+                  <ItemPhotos :id="item.id" :title="item.title" @cover="url => covers[item.id] = url" />
                 </div>
                 <div class="item-body">
+                  <div class="item-card-tools">
+                    <span class="condition">{{ item.condition }}</span>
+                    <button
+                      v-if="!user || canStartTrade || (canReadTrades && favoriteIds.has(item.id))"
+                      class="heart"
+                      :aria-label="favoriteIds.has(item.id) ? '取消收藏' : '收藏商品'"
+                      :aria-pressed="favoriteIds.has(item.id)"
+                      :class="{ liked: favoriteIds.has(item.id) }"
+                      @click.stop="toggleFavorite(item)"
+                    >
+                      <el-icon>
+                        <StarFilled v-if="favoriteIds.has(item.id)" />
+                        <Star v-else />
+                      </el-icon>
+                    </button>
+                  </div>
                   <div class="item-category">{{ item.category }} · {{ item.delivery }}</div>
-                  <h3>{{ item.title }}</h3>
+                  <h3><button class="product-title" @click.stop="openItem(item)">{{ item.title }}</button></h3>
                   <div class="item-footer">
                     <strong>¥{{ item.price.toLocaleString() }}</strong>
                     <span>{{ item.posted }}</span>
@@ -1174,12 +1152,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           <b>拾光校园</b>
           <p>让闲置物品，在校园里继续发光。</p>
         </div>
-        <div class="footer-links">
-          <span>关于拾光</span>
-          <span>交易须知</span>
-          <span>安全中心</span>
-          <span>联系管理员</span>
-        </div>
+        <FooterHelp @profile="navigate('profile')" />
         <small>© 2026 拾光校园 · 仅供校园教学演示</small>
       </div>
     </footer>
