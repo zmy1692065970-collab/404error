@@ -1,0 +1,227 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { api } from '../api/client'
+
+const props = defineProps({ user: Object })
+const emit = defineEmits(['updated'])
+const application = ref(null)
+const queue = ref([])
+const ticket = ref('')
+const campusEmail = ref('')
+const profile = ref({})
+const busy = ref(false)
+const feedback = ref('')
+const reviewer = computed(() => ['AUDITOR', 'ADMIN'].includes(props.user?.role))
+const stages = {
+  NONE: '尚未申请',
+  CHECKING: '正在核验票据',
+  INVALID: '材料未通过，请重新提交',
+  UNAVAILABLE: '校园认证服务不可用，申请仍在审核中',
+  MANUAL: '等待人工核对',
+  APPROVED: '已通过',
+  REJECTED: '连续三次未通过，可重新申请',
+  EXPIRED: '服务连续不可用，申请已退回'
+}
+const sources = {
+  IF01: '校园统一身份认证',
+  SIMULATED: '教学模拟认证',
+  DEMO_SEED: '教学演示账号',
+  MANUAL_FALLBACK: '降级认证（信任强度较低）'
+}
+const accounts = {
+  ACTIVE: '正常',
+  UNVERIFIED: '未认证',
+  VERIFYING: '认证审核中',
+  RESTRICTED: '受限',
+  BANNED: '已封禁'
+}
+const post = (path, data) => api.request(path, { method: 'POST', body: JSON.stringify(data) })
+async function refresh(id) {
+  const [user, status, pending] = await Promise.all([
+    api.me(),
+    api.request('/auth/applications'),
+    reviewer.value ? api.request('/auth/applications/pending') : []
+  ])
+  if (props.user?.id !== id) return
+  // 账号切换时忽略旧请求，避免显示上一人的资料或队列。
+  application.value = status
+  queue.value = pending
+  profile.value = {
+    nickname: user.nickname,
+    email: user.email || '',
+    phone: user.phone || '',
+    usualDeliveryPlace: user.usualDeliveryPlace || ''
+  }
+  emit('updated', user)
+}
+// 后端返回材料不符或暂不可用时仍保存了申请，所以出错后也刷新状态。
+async function act(action, success = '') {
+  const id = props.user?.id
+  if (!id || busy.value) return
+  busy.value = true
+  feedback.value = ''
+  try {
+    if (action) await action()
+    if (props.user?.id !== id) return
+    feedback.value = success
+  } catch (err) {
+    if (props.user?.id === id) feedback.value = err.message
+  } finally {
+    if (props.user?.id === id) {
+      try {
+        await refresh(id)
+      } catch (err) {
+        if (props.user?.id === id) feedback.value = err.message
+      }
+      if (props.user?.id === id) busy.value = false
+    }
+  }
+}
+watch(
+  () => props.user?.id,
+  async (id) => {
+    application.value = null
+    queue.value = []
+    profile.value = {}
+    ticket.value = ''
+    campusEmail.value = ''
+    feedback.value = ''
+    busy.value = false
+    if (id) await act()
+  },
+  { immediate: true }
+)
+function requestFallback() {
+  const path = '/auth/applications/' + application.value.id + '/fallback'
+  act(() => post(path, { email: campusEmail.value }), '已提交人工核对')
+}
+function review(id, approved) {
+  const path = '/auth/applications/' + id + '/review'
+  act(() => post(path, { approved }), approved ? '已核对通过' : '已退回材料')
+}
+function verify() {
+  const submitted = ticket.value
+  ticket.value = ''
+  act(() => post('/auth/applications', { ticket: submitted }), '校园认证已通过')
+}
+function save() {
+  act(
+    () => api.request('/auth/me', { method: 'PATCH', body: JSON.stringify(profile.value) }),
+    '个人资料已保存'
+  )
+}
+</script>
+<template>
+  <section v-if="user" class="identity-panel" aria-label="个人资料与校园认证">
+    <header>
+      <h2>个人资料与校园认证</h2>
+      <button type="button" :disabled="busy" @click="act()">刷新</button>
+    </header>
+    <p>
+      {{ user.nickname }} · {{ user.college }} ·
+      {{ accounts[user.accountStatus] || user.accountStatus }}
+    </p>
+    <p v-if="user.verificationSource">认证来源：{{ sources[user.verificationSource] }}</p>
+    <form
+      v-if="user.verificationStatus === 'VERIFIED' && user.accountStatus === 'ACTIVE'"
+      @submit.prevent="save"
+    >
+      <label
+        >昵称<input v-model.trim="profile.nickname" required minlength="2" maxlength="16"
+      /></label>
+      <label>联系邮箱<input v-model.trim="profile.email" type="email" maxlength="180" /></label>
+      <label>联系电话<input v-model.trim="profile.phone" type="tel" maxlength="24" /></label>
+      <label
+        >常用校内交付地点<input v-model.trim="profile.usualDeliveryPlace" maxlength="100"
+      /></label>
+      <button :disabled="busy">保存资料</button>
+    </form>
+    <template
+      v-if="
+        application &&
+        user.role === 'STUDENT' &&
+        ['UNVERIFIED', 'VERIFYING'].includes(user.accountStatus)
+      "
+    >
+      <p>
+        {{ stages[application.stage]
+        }}<span v-if="application.failures"> · 材料未通过 {{ application.failures }} 次</span>
+      </p>
+      <p v-if="application.adapterSource === 'SIMULATED'">
+        教学模拟认证 · 演示身份为学号 20260001、陈同学、计算机学院，票据为 S1-DEMO-20260001。
+      </p>
+      <form v-if="!['MANUAL', 'CHECKING'].includes(application.stage)" @submit.prevent="verify">
+        <label
+          >校园身份票据<input
+            v-model.trim="ticket"
+            required
+            type="password"
+            maxlength="4096"
+            autocomplete="off"
+        /></label>
+        <button :disabled="busy">提交核验</button>
+      </form>
+      <form v-if="application.fallbackAvailable" @submit.prevent="requestFallback">
+        <h3>降级认证（信任强度较低）</h3>
+        <label
+          >校园邮箱（{{ application.emailDomain }}）<input
+            v-model.trim="campusEmail"
+            type="email"
+            required
+            maxlength="180"
+        /></label>
+        <button :disabled="busy">申请人工核对</button>
+      </form>
+    </template>
+    <template v-if="reviewer"
+      ><h3>校园身份人工核对</h3>
+      <p v-if="!queue.length">暂无待核对的申请</p>
+      <article v-for="row in queue" :key="row.id">
+        <p>{{ row.realName }} · {{ row.studentId }} · {{ row.college }} · {{ row.email }}</p>
+        <button type="button" :disabled="busy" @click="review(row.id, true)">
+          已核对身份，通过
+        </button>
+        <button type="button" :disabled="busy" @click="review(row.id, false)">材料不符</button>
+      </article>
+    </template>
+    <p v-if="feedback" role="status">{{ feedback }}</p>
+  </section>
+</template>
+<style scoped>
+.identity-panel {
+  display: grid;
+  gap: 0.8rem;
+  padding: 1.2rem;
+  background: white;
+  border: 1px solid #d8e2dc;
+  border-radius: 12px;
+}
+header,
+form {
+  display: flex;
+  align-items: end;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+header {
+  justify-content: space-between;
+  align-items: center;
+}
+h2,
+h3,
+p {
+  margin: 0;
+}
+label {
+  display: grid;
+  gap: 0.25rem;
+}
+input,
+button {
+  font: inherit;
+  padding: 0.45rem 0.7rem;
+}
+button {
+  cursor: pointer;
+}
+</style>

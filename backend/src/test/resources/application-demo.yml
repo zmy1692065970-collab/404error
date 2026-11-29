@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:campus_${random.uuid};MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    username: sa
+    password: test-only-database-password-generated-fixture
+app:
+  jwt-secret: test-fixture-jwt-password-used-only-by-junit
+  identity-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+  identity:
+    mode: simulated
+    fallback-enabled: true
+    email-domain: campus.example.edu
+minio:
+  access-key: junit
+  secret-key: test-fixture-storage-password-used-only-by-junit

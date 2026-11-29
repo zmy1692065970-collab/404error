@@ -1,0 +1,11 @@
+﻿{
+    "timestamp":  "2026-11-26T17:11:27",
+    "port":  8080,
+    "skipTests":  false,
+    "jdbcUrl":  "jdbc:h2:file:E:/1大学资料/软件工程/404error-codex-campus-trade（加注释源代码）/backend/data/s5/campus_trade;AUTO_SERVER=TRUE",
+    "jarBytes":  55598503,
+    "backupFile":  "E:\\1大学资料\\软件工程\\404error-codex-campus-trade（加注释源代码）\\evidence\\s5\\backup\\s5-20261126-171019.sql",
+    "restoreDir":  "E:\\1大学资料\\软件工程\\404error-codex-campus-trade（加注释源代码）\\backend\\data\\s5-restored",
+    "failures":  0,
+    "log":  "E:\\1大学资料\\软件工程\\404error-codex-campus-trade（加注释源代码）\\evidence\\s5\\deploy\\deploy-20261126-171019.log"
+}

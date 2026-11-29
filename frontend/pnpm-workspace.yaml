@@ -1,0 +1,11 @@
+packages:
+  - '.'
+
+# 前端依赖安装策略（pnpm 10+ 默认不执行依赖的构建脚本）：
+# - esbuild：Vite 的构建器，需要通过安装后脚本落平台二进制；
+# - vue-demi：Element Plus 的 Vue 版本适配层，需要安装后脚本切换正确入口。
+# 不放开这两个包的构建脚本时，`pnpm install` 会以 ERR_PNPM_IGNORED_BUILDS 退出，
+# 随后 `pnpm build` 也会失败，因此这里显式允许。
+allowBuilds:
+  esbuild: true
+  vue-demi: true

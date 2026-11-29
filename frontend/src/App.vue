@@ -1,0 +1,1165 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { api, tokenKey } from './api/client'
+import { conditions, deliveryMethods } from './data/tradeLabels'
+import ItemPhotos from './components/ItemPhotos.vue'
+import MarketEditor from './components/MarketEditor.vue'
+import IdentityPanel from './components/IdentityPanel.vue'
+import ConsultationInbox from './components/ConsultationInbox.vue'
+import OrderActions from './components/OrderActions.vue'
+import SellerItems from './components/SellerItems.vue'
+import OrderAppointment from './components/OrderAppointment.vue'
+import NoticeInbox from './components/NoticeInbox.vue'
+import NotificationCenter from './views/NotificationCenter.vue'
+import ReportDialog from './components/ReportDialog.vue'
+import MyGovernance from './components/MyGovernance.vue'
+import DisputeWorkbench from './components/DisputeWorkbench.vue'
+import GovernanceWorkbench from './components/GovernanceWorkbench.vue'
+
+const page = ref('home')
+const query = ref('')
+const activeCategory = ref('全部')
+const sortBy = ref('newest')
+const minPrice = ref('')
+const maxPrice = ref('')
+const condition = ref('')
+const delivery = ref('')
+const appliedQuery = ref('')
+let marketRevision = 0
+const messageTab = ref('notices')
+const initialConsultation = ref(null)
+const startingConsultation = ref(false)
+let sessionRevision = 0
+const selectedItem = ref(null)
+const showAuth = ref(false)
+const authMode = ref('login')
+const user = ref(null)
+const isLoggedIn = computed(() => Boolean(user.value))
+const canAudit = computed(() => user.value?.role === 'AUDITOR')
+// 治理工作台对管理员与审核员同时开放：审核员领取核实，管理员决定处置与复核。
+const canGovern = computed(() => ['ADMIN', 'AUDITOR'].includes(user.value?.role))
+const showReport = ref(false)
+const reportItem = ref(null)
+// 「我的商品」里点编辑时带上商品 id，发布页据此预载该商品，可补图后再提交审核。
+const publishEditId = ref('')
+
+function openEditItem(id) {
+  navigate('publish', { editId: id })
+}
+
+function openReport(item) {
+  if (!requireLogin()) return
+  reportItem.value = item
+  showReport.value = true
+}
+const busy = ref(false)
+
+const categoryRows = ref([])
+const categories = computed(() => ['全部', ...categoryRows.value.map((row) => row.name)])
+const statusNames = {
+  DRAFT: '草稿',
+  REJECTED: '已驳回',
+  PENDING_REVIEW: '待审核',
+  LISTED: '已上架',
+  RESERVED: '已预订',
+  SOLD: '已售出',
+  DELISTED: '已下架',
+  FROZEN: '已冻结',
+}
+const orderNames = {
+  PENDING_SELLER_CONFIRM: '待卖家确认',
+  RETURNING: '退货中',
+  DISPUTED: '纠纷中',
+  PENDING_HANDOVER: '待交付',
+  COMPLETED: '已完成',
+  CANCELLED: '已取消',
+}
+const listError = ref('')
+let listRevision = 0
+const loading = ref(false)
+const marketError = ref('')
+const favoriteRows = ref([])
+const favoriteIds = computed(() => new Set(favoriteRows.value.map(row => row.itemId)))
+const favoriteLoading = ref(false)
+const favoriteError = ref('')
+let favoriteRevision = 0
+const items = ref([])
+const orders = ref([])
+const orderTab = ref('all')
+const selectedOrderId = ref(null)
+const selectedOrder = computed(() => orders.value.find(order => order.id === selectedOrderId.value))
+const orderLoading = ref(false)
+const buying = ref(false)
+const orderSaving = ref(false)
+const showOrderDetail = ref(false)
+const auditRows = ref([])
+const form = ref({
+  username: '',
+  password: '',
+  realName: '',
+  college: '',
+})
+
+const pageMeta = computed(() => {
+  // 从「我的商品」进来编辑时，标题跟着变成「编辑商品」，避免与发布新商品混淆。
+  if (page.value === 'publish' && publishEditId.value) {
+    return ['编辑商品', '补全信息与照片后重新提交审核']
+  }
+  return (
+    ({
+      home: ['发现好物', '在校园里，遇见刚刚好的需要'],
+      favorites: ['我的收藏', '喜欢的好物，先替你保管'],
+      publish: ['发布闲置', '让物品继续流转，让校园更有温度'],
+      mine: ['我的商品', '管理已发布的商品，处理退货与退款'],
+      messages: ['消息中心', '查看交易与审核通知，收发商品咨询'],
+      orders: ['我的订单', '每一次交接，都值得被认真记录'],
+      profile: ['个人中心', '管理资料、认证与交易记录'],
+      admin: ['治理工作台', '审核商品、受理举报，共同维护校园交易秩序'],
+    })[page.value] || ['拾光校园', '让闲置找到下一位主人']
+  )
+})
+
+const isCompletedOrder = order => order.status === 'COMPLETED'
+const pendingOrders = computed(() => orders.value.filter((order) => order.status === 'PENDING_HANDOVER'))
+const completedOrders = computed(() => orders.value.filter(isCompletedOrder))
+const orderCounts = computed(() => ({
+  all: orders.value.length,
+  pending: pendingOrders.value.length,
+  completed: completedOrders.value.length,
+}))
+const filteredOrders = computed(() => {
+  if (orderTab.value === 'pending') return pendingOrders.value
+  if (orderTab.value === 'completed') return completedOrders.value
+  return orders.value
+})
+const orderEmpty = computed(() => {
+  if (orderTab.value === 'completed')
+    return { icon: '✓', title: '还没有已完成的订单', text: '完成一次面交后，订单会归档到这里' }
+  if (orderTab.value === 'pending')
+    return { icon: '⌕', title: '暂时没有待交付的订单', text: '去集市看看，挑一件喜欢的好物吧' }
+  return { icon: '⌕', title: '还没有订单', text: '下单后可以在这里查看交付进度' }
+})
+function rememberOrders(id = '') {
+  if (user.value) sessionStorage.setItem('campus-order-page', JSON.stringify([user.value.id, id]))
+}
+
+function closeOrderDetail() {
+  showOrderDetail.value = false
+  selectedOrderId.value = null
+  if (page.value === 'orders') rememberOrders()
+}
+
+function navigate(target, options) {
+  if (
+    ['orders', 'publish', 'admin', 'profile', 'messages', 'favorites', 'mine'].includes(target) &&
+    !requireLogin()
+  )
+    return
+  if (target === 'admin' && !canGovern.value) return
+  publishEditId.value = target === 'publish' ? options?.editId || '' : ''
+  buying.value = false
+  if (target === 'orders') rememberOrders()
+  else sessionStorage.removeItem('campus-order-page')
+  listError.value = ''
+  listRevision++
+  if (['orders', 'admin'].includes(target)) loadList(target)
+  if (target === 'home') loadRemote()
+  if (target === 'favorites') loadFavorites()
+  if (target === 'messages') {
+    messageTab.value = 'notices'
+    initialConsultation.value = null
+  }
+  page.value = target
+  selectedItem.value = null
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function resetFilters() {
+  query.value = ''
+  activeCategory.value = '全部'
+  minPrice.value = maxPrice.value = condition.value = delivery.value = ''
+  sortBy.value = 'newest'
+  loadRemote()
+}
+
+function quickSearch(key) {
+  query.value = key
+  loadRemote()
+}
+
+function selectCategory(category) {
+  activeCategory.value = category
+  page.value = 'home'
+  loadRemote()
+}
+
+const approvalText = ref('')
+let detailRequest = 0
+
+async function openItem(item, knownDetail) {
+  const revision = ++detailRequest
+  selectedItem.value = item
+  page.value = 'detail'
+  approvalText.value = '正在读取审核记录…'
+  try {
+    const detail = knownDetail || await api.getItem(item.id)
+    if (revision !== detailRequest || selectedItem.value?.id !== item.id) return
+    selectedItem.value = marketItem(detail)
+    approvalText.value = detail.lastApprovedAt
+      ? '最近审核通过于 ' + displayTime(detail.lastApprovedAt)
+      : '暂无审核通过记录'
+  } catch (error) {
+    if (revision !== detailRequest || selectedItem.value?.id !== item.id) return
+    if (error.status === 404) {
+      navigate('home')
+      ElMessage.info('商品已下架或不存在')
+    } else {
+      approvalText.value = '审核记录暂时无法读取'
+    }
+  }
+}
+
+function openOrderDetail(order) {
+  selectedOrderId.value = order.id
+  rememberOrders(order.id)
+  showOrderDetail.value = true
+}
+
+async function buyAgain(order) {
+  showOrderDetail.value = false
+  try {
+    const revision = listRevision
+    const item = await api.getItem(order.itemId)
+    if (page.value === 'orders' && revision === listRevision) openItem(marketItem(item), item)
+  } catch (error) {
+    if (error.status === 404) ElMessage.info('商品已下架或不存在')
+    else reportError(error)
+  }
+}
+
+// 卖家商品管理页：点“查看”时按公开详情渲染，已下架/冻结的商品没有公开详情。
+async function openOwnItem(id) {
+  try {
+    const detail = await api.getItem(id)
+    openItem(marketItem(detail), detail)
+  } catch (error) {
+    if (error.status === 404) ElMessage.info('该商品当前不在售，无法预览')
+    else reportError(error)
+  }
+}
+
+// 售后处理完成后直接跳到订单详情，卖家可继续确认实物退回或查看交付记录。
+function openOwnOrder(id) {
+  navigate('orders')
+  openOrderDetail({ id })
+}
+
+async function loadFavorites() {
+  if (!user.value) return
+  const revision = ++favoriteRevision
+  favoriteError.value = ''
+  if (user.value.role !== 'STUDENT' || user.value.verificationStatus !== 'VERIFIED') {
+    favoriteError.value = '收藏功能仅对已认证学生开放'
+    favoriteRows.value = []
+    return
+  }
+  favoriteLoading.value = true
+  try {
+    const rows = await api.request('/me/favorites')
+    if (revision === favoriteRevision) favoriteRows.value = rows
+  } catch (error) {
+    if (revision !== favoriteRevision) return
+    favoriteError.value = error.message
+    if (error.status === 401) reportError(error)
+  } finally {
+    if (revision === favoriteRevision) favoriteLoading.value = false
+  }
+}
+
+async function toggleFavorite(item) {
+  if (!requireLogin() || busy.value || favoriteLoading.value) return
+  const session = sessionRevision
+  const add = !favoriteIds.value.has(item.id)
+  busy.value = true
+  try {
+    await api.favorite(item.id, add)
+    if (session !== sessionRevision) return
+    if (!add) favoriteRows.value = favoriteRows.value.filter(row => row.itemId !== item.id)
+    await loadFavorites()
+    if (session === sessionRevision) ElMessage.success(add ? '已收藏' : '已取消收藏')
+  } catch (error) {
+    if (session === sessionRevision) reportError(error)
+  } finally {
+    if (session === sessionRevision) busy.value = false
+  }
+}
+
+async function startConsultation(item) {
+  if (!requireLogin() || startingConsultation.value) return
+  const session = sessionRevision
+  const detail = detailRequest
+  startingConsultation.value = true
+  try {
+    const thread = await api.request('/consultations', {
+      method: 'POST', body: JSON.stringify({ itemId: item.id }),
+    })
+    if (session !== sessionRevision || detail !== detailRequest || page.value !== 'detail') return
+    navigate('messages')
+    messageTab.value = 'consultations'
+    initialConsultation.value = thread
+  } catch (error) {
+    if (session === sessionRevision && detail === detailRequest && page.value === 'detail') reportError(error)
+  } finally {
+    if (session === sessionRevision) startingConsultation.value = false
+  }
+}
+
+function requireLogin() {
+  if (user.value) return true
+  authMode.value = 'login'
+  showAuth.value = true
+  return false
+}
+
+function clearSession() {
+  localStorage.removeItem(tokenKey)
+  user.value = null
+  sessionRevision++
+  orderSaving.value = false
+  favoriteRevision++
+  busy.value = false
+  startingConsultation.value = false
+  favoriteLoading.value = false
+  favoriteError.value = ''
+  favoriteRows.value = []
+  initialConsultation.value = null
+  listRevision++
+  orders.value = []
+  auditRows.value = []
+
+  sessionStorage.removeItem('campus-order-page')
+  buying.value = false
+  selectedOrderId.value = null
+  showOrderDetail.value = false
+}
+
+function reportError(error) {
+  if (error.status === 401) {
+    clearSession()
+    navigate('home')
+    requireLogin()
+  }
+  ElMessage.error(error.message)
+}
+// 注册成功后回到登录框；只有登录接口返回令牌和账号信息，才建立本地会话。
+async function submitAuth() {
+  if (busy.value) return
+  if (!form.value.username.trim() || !form.value.password)
+    return ElMessage.warning('请填写学号和密码')
+  if (authMode.value === 'register') {
+    if (!form.value.realName.trim() || !form.value.college.trim())
+      return ElMessage.warning('请填写姓名和学院')
+    const length = form.value.password.length
+    if (length < 8 || length > 72) return ElMessage.warning('注册密码长度须为 8～72 个字符')
+  }
+  busy.value = true
+  try {
+    const credentials = { username: form.value.username.trim(), password: form.value.password }
+    if (authMode.value === 'register') {
+      await api.register({
+        ...credentials,
+        realName: form.value.realName.trim(),
+        college: form.value.college.trim(),
+      })
+      authMode.value = 'login'
+      form.value.password = ''
+      ElMessage.success('注册成功，请使用学号和密码登录')
+      return
+    }
+    const result = await api.login(credentials)
+    if (!result?.token || !result.user?.id) throw new Error('登录响应缺少账号信息，请重试')
+    sessionRevision++
+    localStorage.setItem(tokenKey, result.token)
+    user.value = result.user
+    await loadFavorites()
+    form.value.password = ''
+    showAuth.value = false
+    ElMessage.success('登录成功')
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    busy.value = false
+  }
+}
+
+function logout() {
+  clearSession()
+  navigate('home')
+  ElMessage.success('已退出登录')
+}
+
+function displayTime(value) {
+  return value?.replace('T', ' ').slice(0, 16)
+}
+
+function participantName(nickname, id) {
+  const name = nickname || '昵称未提供'
+  return id === user.value?.id ? name + '（我）' : name
+}
+
+function orderRow(record) {
+  return {
+    ...record,
+    title: record.itemTitle || '商品 ' + record.itemId,
+    amount: Number(record.price),
+    statusLabel: orderNames[record.status] || record.status,
+    statusType: record.status === 'COMPLETED' ? 'success' : 'info',
+    buyer: participantName(record.buyerNickname, record.buyerId),
+    seller: participantName(record.sellerNickname, record.sellerId),
+    delivery: deliveryMethods[record.deliveryMethod] || '尚未约定',
+    date: displayTime(record.createdAt) || '暂无记录',
+  }
+}
+// 切换页面或账号后，较早请求的响应可能最后返回。用版本号避免旧结果覆盖当前列表。
+async function loadList(target) {
+  const revision = ++listRevision
+  listError.value = ''
+  try {
+    if (target === 'orders') {
+      orderLoading.value = true
+      const rows = await api.listOrders()
+      if (revision === listRevision) orders.value = rows.map(orderRow)
+    } else if (target === 'admin') {
+      // 商品审核队列只对审核员开放（/api/admin/items/pending 需要 ROLE_AUDITOR），
+      // 管理员进治理工作台时不应再请求它，否则会收到 403 并显示“没有操作权限”。
+      auditRows.value = []
+      if (!canAudit.value) return
+      const rows = await api.adminAudit()
+      if (revision === listRevision)
+        auditRows.value = rows.map((row) => ({
+          ...row,
+          status: statusNames[row.status],
+          category: categoryName(row.categoryId),
+          seller: row.sellerId,
+          created: row.publishedAt?.replace('T', ' ').slice(0, 16),
+        }))
+    }
+  } catch (error) {
+    if (revision === listRevision) {
+      listError.value = error.message
+      reportError(error)
+    }
+  } finally {
+    if (revision === listRevision && target === 'orders') orderLoading.value = false
+  }
+}
+
+function startOrder() {
+  if (!requireLogin()) return
+  if (user.value.role !== 'STUDENT' || user.value.verificationStatus !== 'VERIFIED') {
+    ElMessage.warning('下单前请先完成学生认证')
+    navigate('profile')
+    return
+  }
+  buying.value = true
+}
+
+function orderCreated(order) {
+  buying.value = false
+  items.value = items.value.filter(row => row.id !== order.itemId)
+  orderTab.value = 'all'
+  navigate('orders')
+  openOrderDetail(order)
+  ElMessage.success('已提交预约，等待卖家确认')
+}
+
+async function claim(row) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await api.request('/review-queue/' + row.id + '/claim', { method: 'PUT' })
+    await loadList('admin')
+  } catch (error) {
+    reportError(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function audit(row, approved) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    let reason = ''
+    if (!approved) {
+      const input = await ElMessageBox.prompt('请输入给卖家的驳回原因', '驳回商品', {
+        inputValidator: (value) => Boolean(value?.trim()) || '请填写驳回原因',
+      })
+      reason = input.value.trim()
+    }
+    await api.approveItem(row.id, approved, reason)
+    await loadList('admin')
+    ElMessage.success(approved ? '已通过审核' : '已驳回商品')
+  } catch (error) {
+    if (error instanceof Error) reportError(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+function categoryName(id) {
+  return categoryRows.value.find((row) => row.id === id)?.name || id
+}
+
+function marketItem(item) {
+  return {
+    id: item.id,
+    sellerId: item.sellerId,
+    title: item.title,
+    description: item.description,
+    price: Number(item.price),
+    category: categoryName(item.categoryId),
+    delivery: deliveryMethods[item.deliveryMethod] || '交付方式尚未约定',
+    sellerRating: item.sellerReviewCount > 0 && item.sellerAverageRating != null
+      ? Number(item.sellerAverageRating).toFixed(1) + ' 分 · ' + item.sellerReviewCount + ' 条评价'
+      : '暂无评价',
+    seller: item.sellerNickname || '昵称未提供',
+    sellerSchool: item.sellerCollege || '学院未填写',
+    completedTrades: item.sellerCompletedTrades,
+    ratingBreakdown: (item.sellerRatingDistribution || [])
+      .map((count, index) => ({ stars: index + 1, count }))
+      .filter(entry => entry.count > 0)
+      .reverse()
+      .map(entry => entry.stars + ' 星 ' + entry.count + ' 条')
+      .join('，'),
+    condition: conditions[item.itemCondition] || '成色未填写',
+    posted: (item.listedAt || item.createdAt)?.slice(0, 10) || '暂无日期',
+  }
+}
+
+async function loadRemote() {
+  const revision = ++marketRevision
+  marketError.value = ''
+  appliedQuery.value = query.value.trim()
+  const filters = {
+    q: appliedQuery.value,
+    category: categoryRows.value.find(row => row.name === activeCategory.value)?.id,
+    minPrice: minPrice.value, maxPrice: maxPrice.value,
+    condition: condition.value, delivery: delivery.value, sort: sortBy.value,
+  }
+  loading.value = true
+  try {
+    if ([minPrice.value, maxPrice.value].some(value => value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)))
+      throw new Error('请输入有效的非负价格')
+    if (minPrice.value !== '' && maxPrice.value !== '' && Number(minPrice.value) > Number(maxPrice.value))
+      throw new Error('最低价不能高于最高价，请调整后重新筛选')
+    const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value != null && value !== ''))
+    const data = await api.listItems(params)
+    if (revision !== marketRevision) return
+    if (Array.isArray(data)) {
+      items.value = data.map(marketItem)
+      marketError.value = ''
+    }
+  } catch (error) {
+    if (revision !== marketRevision) return
+    marketError.value = error.message
+    items.value = []
+  } finally {
+    if (revision === marketRevision) loading.value = false
+  }
+}
+// 刷新页面时由后端验证已有令牌，再恢复账号菜单和权限。
+onMounted(async () => {
+  const savedToken = localStorage.getItem(tokenKey)
+  const restoreRevision = sessionRevision
+  if (savedToken) {
+    try {
+      const restored = await api.me()
+      if (restoreRevision === sessionRevision && localStorage.getItem(tokenKey) === savedToken) {
+        user.value = restored
+        const savedPage = sessionStorage.getItem('campus-order-page')
+        if (savedPage && page.value === 'home') {
+          const [account, orderId] = JSON.parse(savedPage)
+          if (account === restored.id) {
+            navigate('orders')
+            if (orderId) openOrderDetail({ id: orderId })
+          }
+        }
+        await loadFavorites()
+      }
+    } catch (error) {
+      if (restoreRevision === sessionRevision && localStorage.getItem(tokenKey) === savedToken) {
+        if ([401, 403, 404].includes(error.status)) clearSession()
+        else ElMessage.error(error.message)
+      }
+    }
+  }
+  try {
+    categoryRows.value = await api.categories()
+  } catch (error) {
+    ElMessage.error(error.message)
+  }
+  await loadRemote()
+})
+</script>
+
+<template>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <button class="brand" @click="navigate('home')">
+          <span class="brand-mark">拾</span>
+          <span>
+            <b>拾光校园</b>
+            <small>校园二手集市</small>
+          </span>
+        </button>
+        <nav class="main-nav">
+          <button
+            :class="{ active: page === 'home' || page === 'detail' }"
+            @click="navigate('home')"
+          >
+            逛一逛
+          </button>
+          <button :class="{ active: page === 'publish' }" @click="navigate('publish')">
+            发布闲置
+          </button>
+          <button
+            v-if="user?.role === 'STUDENT'"
+            :class="{ active: page === 'mine' }"
+            @click="navigate('mine')"
+          >
+            我的商品
+          </button>
+          <button :class="{ active: page === 'orders' }" @click="navigate('orders')">
+            我的订单
+          </button>
+        </nav>
+        <div class="top-actions">
+          <button class="icon-button" title="消息" @click="navigate('messages')">
+            <el-icon><Bell /></el-icon>
+          </button>
+          <el-button v-if="!isLoggedIn" class="login-btn" @click="requireLogin">
+            登录 / 注册
+          </el-button>
+          <el-dropdown v-else trigger="click">
+            <button class="user-chip">
+              <span class="avatar">{{ user.nickname.slice(0, 1) }}</span>
+              <span class="user-name">{{ user.nickname }}</span>
+              <el-icon><ArrowDown /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item @click="navigate('profile')">个人中心</el-dropdown-item>
+                <el-dropdown-item @click="navigate('favorites')">我的收藏</el-dropdown-item>
+                <el-dropdown-item v-if="canGovern" @click="navigate('admin')">
+                  治理工作台
+                </el-dropdown-item>
+                <el-dropdown-item divided @click="logout">退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </div>
+    </header>
+
+    <div v-if="page !== 'home' && page !== 'detail'" class="page-heading">
+      <div class="content-width">
+        <div>
+          <span class="eyebrow">拾光 · {{ page === 'admin' ? '管理端' : '个人空间' }}</span>
+          <h1>{{ pageMeta[0] }}</h1>
+          <p>{{ pageMeta[1] }}</p>
+        </div>
+      </div>
+    </div>
+
+    <main class="content-width" :class="{ 'home-main': page === 'home' }">
+      <el-alert v-if="listError" :title="listError" type="error" :closable="false">
+        <el-button @click="loadList(page)">重试</el-button>
+      </el-alert>
+      <template v-if="page === 'home'">
+        <section class="hero">
+          <div class="hero-copy">
+            <span class="eyebrow">CAMPUS MARKETPLACE · 2026</span>
+            <h1>
+              让闲置物品
+              <br />
+              <em>遇见对的人。</em>
+            </h1>
+            <p>同校交易，面对面交付。把用不到的好东西，留给真正需要它的人。</p>
+            <div class="hero-search">
+              <el-icon><Search /></el-icon>
+              <input
+                v-model="query"
+                placeholder="搜索商品、教材、生活用品…"
+                @keyup.enter="loadRemote"
+              />
+              <button @click="loadRemote">搜索</button>
+            </div>
+            <div class="quick-search">
+              <span>大家都在搜：</span>
+              <button
+                v-for="key in ['考研资料', '宿舍好物', '数码电子']"
+                :key="key"
+                @click="quickSearch(key)"
+              >
+                {{ key }}
+              </button>
+            </div>
+          </div>
+        </section>
+        <section class="market-layout">
+          <aside class="category-panel">
+            <div class="panel-label">发现好物</div>
+            <button
+              v-for="category in categories"
+              :key="category"
+              :class="{ selected: activeCategory === category }"
+              @click="selectCategory(category)"
+            >
+              <span class="cat-icon">{{ category === '全部' ? '✦' : category.slice(0, 1) }}</span>
+              {{ category }}
+              <el-icon v-if="activeCategory === category"><ArrowRight /></el-icon>
+            </button>
+            <div class="aside-card">
+              <span>想让闲置变现？</span>
+              <b>发布一件商品</b>
+              <button @click="navigate('publish')">
+                开始发布
+                <el-icon><ArrowRight /></el-icon>
+              </button>
+            </div>
+          </aside>
+          <section class="listing">
+            <div class="section-toolbar">
+              <div>
+                <span class="eyebrow">
+                  {{ activeCategory === '全部' ? '校园新鲜货' : activeCategory }}
+                </span>
+                <h2>
+                  {{ appliedQuery ? `“${appliedQuery}”的搜索结果` : '刚刚上新' }}
+                  <small>{{ items.length }} 件</small>
+                </h2>
+              </div>
+              <el-select v-model="sortBy" size="large" class="sort-select" @change="loadRemote">
+                <el-option label="最新发布" value="newest" />
+                <el-option label="价格最低" value="priceAsc" />
+                <el-option label="价格最高" value="priceDesc" />
+              </el-select>
+            </div>
+            <form class="market-filters" @submit.prevent="loadRemote">
+              <label>最低价（元）<input v-model="minPrice" type="number" min="0" step="0.01" placeholder="不限" /></label>
+              <label>最高价（元）<input v-model="maxPrice" type="number" min="0" step="0.01" placeholder="不限" /></label>
+              <label>商品成色<select v-model="condition"><option value="">不限</option><option v-for="(name, key) in conditions" :key="key" :value="key">{{ name }}</option></select></label>
+              <label>交付方式<select v-model="delivery"><option value="">不限</option><option v-for="(name, key) in deliveryMethods" :key="key" :value="key">{{ name }}</option></select></label>
+              <el-button native-type="submit" type="primary" plain>筛选</el-button>
+              <el-button @click="resetFilters">重置</el-button>
+            </form>
+            <div v-if="marketError" class="empty-state">
+              {{ marketError }}
+              <el-button @click="loadRemote">重试</el-button>
+            </div>
+            <div v-else-if="loading" class="empty-state">正在寻找好物…</div>
+            <div v-else-if="!items.length" class="empty-state">
+              <div class="empty-icon">⌕</div>
+              <h3>暂时没有找到相关商品</h3>
+              <p>换个关键词，或看看其他分类吧</p>
+              <el-button @click="resetFilters">查看全部</el-button>
+            </div>
+            <div v-else class="item-grid">
+              <article
+                v-for="item in items"
+                :key="item.id"
+                class="item-card"
+                @click="openItem(item)"
+              >
+                <div class="item-image">
+                  <ItemPhotos :id="item.id" :title="item.title" />
+                  <span class="condition">{{ item.condition }}</span>
+                  <button
+                    class="heart"
+                    :class="{ liked: favoriteIds.has(item.id) }"
+                    @click.stop="toggleFavorite(item)"
+                  >
+                    <el-icon>
+                      <StarFilled v-if="favoriteIds.has(item.id)" />
+                      <Star v-else />
+                    </el-icon>
+                  </button>
+                </div>
+                <div class="item-body">
+                  <div class="item-category">{{ item.category }} · {{ item.delivery }}</div>
+                  <h3>{{ item.title }}</h3>
+                  <div class="item-footer">
+                    <strong>¥{{ item.price.toLocaleString() }}</strong>
+                    <span>{{ item.posted }}</span>
+                  </div>
+                  <div class="seller-line">
+                    <span class="mini-avatar">{{ item.seller.slice(0, 1) }}</span>
+                    {{ item.seller }}
+                    <small class="seller-rating">{{ item.sellerRating }}</small>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+        </section>
+      </template>
+
+      <template v-else-if="page === 'detail' && selectedItem">
+        <div class="detail-page">
+          <button class="back-link" @click="navigate('home')">
+            <el-icon><ArrowLeft /></el-icon>
+            返回商品列表
+          </button>
+          <div class="detail-layout">
+            <div class="detail-photo">
+              <ItemPhotos :id="selectedItem.id" :title="selectedItem.title" gallery />
+            </div>
+            <div class="detail-info">
+              <span class="eyebrow">
+                {{ selectedItem.category }} · {{ selectedItem.condition }}
+              </span>
+              <h1>{{ selectedItem.title }}</h1>
+              <div class="detail-price">
+                ¥{{ selectedItem.price.toLocaleString() }}
+              </div>
+              <p class="detail-desc">{{ selectedItem.description }}</p>
+              <div class="detail-tags">
+                <span>{{ selectedItem.delivery }}</span>
+                <span>{{ approvalText }}</span>
+              </div>
+              <div class="seller-card">
+                <span class="avatar large">{{ selectedItem.seller.slice(0, 1) }}</span>
+                <div>
+                  <b>{{ selectedItem.seller }}</b>
+                  <small>{{ selectedItem.sellerSchool }}</small>
+                  <small v-if="selectedItem.completedTrades != null">已完成 {{ selectedItem.completedTrades }} 笔交易</small>
+                  <small>卖家评价 · {{ selectedItem.sellerRating }}</small>
+                  <small v-if="selectedItem.ratingBreakdown">{{ selectedItem.ratingBreakdown }}</small>
+                </div>
+                <el-button v-if="!user || selectedItem.sellerId !== user.id" text :loading="startingConsultation" @click="startConsultation(selectedItem)">
+                  咨询卖家
+                  <el-icon><ArrowRight /></el-icon>
+                </el-button>
+              </div>
+              <div class="detail-actions">
+                <el-button size="large" @click="toggleFavorite(selectedItem)">
+                  <el-icon>
+                    <StarFilled v-if="favoriteIds.has(selectedItem?.id)" />
+                    <Star v-else />
+                  </el-icon>
+                  {{ favoriteIds.has(selectedItem?.id) ? '已收藏' : '收藏' }}
+                </el-button>
+                <el-button
+                  type="primary"
+                  size="large"
+                  v-if="selectedItem.sellerId !== user?.id"
+                  @click="startOrder"
+                >
+                  我想要
+                </el-button>
+                <el-button
+                  v-if="user && selectedItem.sellerId !== user.id"
+                  size="large"
+                  @click="openReport(selectedItem)"
+                >
+                  举报商品
+                </el-button>
+              </div>
+              <p class="safe-note">
+                <el-icon><CircleCheck /></el-icon>
+                建议在校内公共区域当面验货，确认无误后再完成交付；确认对方身份前，不要提前转账或支付定金
+              </p>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="page === 'favorites'">
+        <div class="split-title"><h2>收藏记录</h2><el-button :loading="favoriteLoading" @click="loadFavorites">刷新收藏</el-button></div>
+        <el-alert v-if="favoriteError" :title="favoriteError" type="error" :closable="false">
+          <el-button v-if="user.role === 'STUDENT' && user.verificationStatus !== 'VERIFIED'" link @click="navigate('profile')">查看认证进度</el-button>
+        </el-alert>
+        <div v-else-if="favoriteLoading" class="empty-state">正在读取收藏…</div>
+        <div v-else-if="favoriteRows.length" class="item-grid favorites-grid">
+          <article v-for="row in favoriteRows" :key="row.id" class="item-card">
+            <template v-if="row.status === 'LISTED' && row.item">
+              <div class="item-image" @click="openItem(marketItem(row.item))"><ItemPhotos :id="row.itemId" :title="row.item.title" /></div>
+              <div class="item-body">
+                <h3>{{ row.item.title }}</h3><strong>¥{{ row.item.price }}</strong>
+                <el-button link @click="openItem(marketItem(row.item))">查看商品</el-button>
+              </div>
+            </template>
+            <div v-else class="item-body"><h3>商品暂不可查看</h3><el-tag>{{ statusNames[row.status] || '不可用' }}</el-tag></div>
+            <div class="item-body"><small>收藏于 {{ displayTime(row.createdAt) }}</small> <el-button link :disabled="busy" @click="toggleFavorite({ id: row.itemId })">移除收藏</el-button></div>
+          </article>
+        </div>
+        <div v-else class="empty-state">
+          <div class="empty-icon">♡</div>
+          <h3>还没有收藏商品</h3>
+          <p>遇到喜欢的商品，点一下星标就能在这里找到</p>
+          <el-button type="primary" @click="navigate('home')">去逛一逛</el-button>
+        </div>
+      </template>
+
+      <MarketEditor
+        v-else-if="page === 'publish'"
+        :user="user"
+        :categories="categoryRows"
+        :status-names="statusNames"
+        :edit-item-id="publishEditId"
+        @profile="navigate('profile')"
+      />
+      <template v-else-if="page === 'messages' && user">
+        <div class="order-tabs">
+          <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">通知中心</button>
+          <button :class="{ active: messageTab === 'records' }" @click="messageTab = 'records'">交易与审核记录</button>
+          <button :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
+        </div>
+        <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'" />
+        <NoticeInbox v-else-if="messageTab === 'records'" :key="user.id" />
+        <ConsultationInbox v-else :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
+      </template>
+      <template v-else-if="page === 'mine' && user">
+        <SellerItems
+          :key="user.id"
+          :user="user"
+          :status-names="statusNames"
+          @open-item="openOwnItem"
+          @open-order="openOwnOrder"
+          @open-orders="navigate('orders')"
+          @open-publish="navigate('publish')"
+          @edit-item="openEditItem"
+          @expired="reportError"
+        />
+      </template>
+      <template v-else-if="page === 'orders'">
+        <section class="orders-card">
+          <div class="order-tabs">
+            <button :class="{ active: orderTab === 'all' }" @click="orderTab = 'all'">
+              全部订单
+              <i>{{ orderCounts.all }}</i>
+            </button>
+            <button :class="{ active: orderTab === 'pending' }" @click="orderTab = 'pending'">
+              待交付
+              <i>{{ orderCounts.pending }}</i>
+            </button>
+            <button :class="{ active: orderTab === 'completed' }" @click="orderTab = 'completed'">
+              已完成
+              <i>{{ orderCounts.completed }}</i>
+            </button>
+          </div>
+          <el-button text :loading="orderLoading" @click="loadList('orders')">刷新订单</el-button>
+          <div v-if="orderLoading" class="empty-state">正在读取订单…</div>
+          <div v-else-if="!filteredOrders.length && !listError" class="empty-state orders-empty">
+            <div class="empty-icon">{{ orderEmpty.icon }}</div>
+            <h3>{{ orderEmpty.title }}</h3>
+            <p>{{ orderEmpty.text }}</p>
+            <el-button type="primary" @click="navigate('home')">去逛一逛</el-button>
+          </div>
+          <article v-for="order in filteredOrders" :key="order.id" class="order-row">
+            <ItemPhotos :id="order.itemId" :title="order.title" />
+            <div class="order-main">
+              <span>订单号 {{ order.id }}</span>
+              <h3>{{ order.title }}</h3>
+              <small>{{ order.date }} · {{ order.delivery }}</small>
+            </div>
+            <strong>¥{{ order.amount.toLocaleString() }}</strong>
+            <el-tag :type="order.statusType" effect="plain">{{ order.statusLabel }}</el-tag>
+            <el-button type="primary" plain @click="openOrderDetail(order)">查看详情</el-button>
+            <el-button v-if="isCompletedOrder(order)" text @click="buyAgain(order)">
+              再次购买
+            </el-button>
+          </article>
+        </section>
+      </template>
+
+      <template v-else-if="page === 'profile'">
+        <IdentityPanel :user="user" @updated="user = $event" />
+        <MyGovernance :user="user" />
+      </template>
+      <template v-else-if="page === 'admin'">
+        <section class="admin-page">
+          <div v-if="canAudit" class="form-card audit-card">
+            <div class="split-title">
+              <div>
+                <span class="eyebrow">MODERATION QUEUE</span>
+                <h2>商品审核</h2>
+              </div>
+              <el-button @click="loadList('admin')">刷新队列</el-button>
+            </div>
+            <el-table :data="auditRows" style="width: 100%">
+              <el-table-column label="商品" min-width="280">
+                <template #default="{ row }">
+                  <div class="table-product">
+                    <ItemPhotos :id="row.id" :title="row.title" gallery />
+                    <span>
+                      <b>{{ row.title }}</b>
+                      <small>{{ row.category }} · ¥{{ row.price }}</small>
+                      <small>{{ row.description }}</small>
+                    </span>
+                  </div>
+                </template>
+              </el-table-column>
+              <el-table-column prop="created" label="提交时间" width="150" />
+              <el-table-column label="状态" width="110">
+                <template #default="{ row }">
+                  <el-tag :type="row.status === '待审核' ? 'warning' : 'success'" effect="plain">
+                    {{ row.status }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="190">
+                <template #default="{ row }">
+                  <template v-if="row.claimedBy === user.id">
+                    <el-button type="primary" link :disabled="busy" @click="audit(row, true)">
+                      通过
+                    </el-button>
+                    <el-button type="danger" link :disabled="busy" @click="audit(row, false)">
+                      驳回
+                    </el-button>
+                  </template>
+                  <el-button v-else-if="!row.claimedBy" link :disabled="busy" @click="claim(row)">
+                    领取审核
+                  </el-button>
+                  <span v-else class="muted">其他审核员已领取</span>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+          <DisputeWorkbench v-if="user.role === 'ADMIN'" />
+          <GovernanceWorkbench :user="user" />
+        </section>
+      </template>
+    </main>
+
+    <footer class="footer">
+      <div class="content-width">
+        <div>
+          <span class="brand-mark small">拾</span>
+          <b>拾光校园</b>
+          <p>让闲置物品，在校园里继续发光。</p>
+        </div>
+        <div class="footer-links">
+          <span>关于拾光</span>
+          <span>交易须知</span>
+          <span>安全中心</span>
+          <span>联系管理员</span>
+        </div>
+        <small>© 2026 拾光校园 · 仅供校园教学演示</small>
+      </div>
+    </footer>
+
+    <ReportDialog v-model="showReport" :item="reportItem" :user-id="user?.id" />
+
+    <el-dialog v-model="showAuth" width="420px" class="auth-dialog" :show-close="false">
+      <div class="auth-head">
+        <span class="brand-mark">拾</span>
+        <button @click="showAuth = false">
+          <el-icon><Close /></el-icon>
+        </button>
+      </div>
+      <h2>{{ authMode === 'login' ? '欢迎回到拾光' : '加入拾光校园' }}</h2>
+      <p>
+        {{
+          authMode === 'login' ? '登录后，和同校同学放心交易' : '注册一个账号，开始你的校园闲置之旅'
+        }}
+      </p>
+      <el-form label-position="top">
+        <el-form-item label="学号">
+          <el-input v-model="form.username" size="large" placeholder="请输入学号" />
+        </el-form-item>
+        <el-form-item v-if="authMode === 'register'" label="姓名">
+          <el-input v-model="form.realName" maxlength="40" />
+        </el-form-item>
+        <el-form-item v-if="authMode === 'register'" label="学院">
+          <el-input v-model="form.college" maxlength="80" />
+        </el-form-item>
+        <el-form-item label="密码">
+          <el-input
+            v-model="form.password"
+            size="large"
+            type="password"
+            show-password
+            :placeholder="authMode === 'register' ? '请输入 8～72 个字符的密码' : '请输入密码'"
+          />
+        </el-form-item>
+        <el-button
+          type="primary"
+          size="large"
+          class="submit-wide"
+          :disabled="busy"
+          @click="submitAuth"
+        >
+          {{ authMode === 'login' ? '登录' : '注册' }}
+        </el-button>
+      </el-form>
+      <button class="switch-auth" @click="authMode = authMode === 'login' ? 'register' : 'login'">
+        {{ authMode === 'login' ? '还没有账号？去注册' : '已有账号？去登录' }}
+      </button>
+    </el-dialog>
+
+    <OrderAppointment v-if="buying && selectedItem && user" :key="user.id + selectedItem.id" :item="selectedItem" :user-id="user.id" @close="buying = false" @created="orderCreated" @expired="reportError" />
+    <el-dialog v-model="showOrderDetail" width="min(560px, 94vw)" class="order-dialog" title="订单详情" :close-on-click-modal="!orderSaving" :close-on-press-escape="!orderSaving" :show-close="!orderSaving" @close="closeOrderDetail">
+      <el-alert v-if="listError" :title="listError" type="error" :closable="false" />
+      <div v-else-if="orderLoading || !selectedOrder" class="muted">{{ orderLoading ? '正在读取订单…' : '未找到该订单' }}</div>
+      <div v-else class="order-detail">
+        <div class="order-detail-product">
+          <ItemPhotos :id="selectedOrder.itemId" :title="selectedOrder.title" />
+          <div>
+            <span class="eyebrow">订单号 {{ selectedOrder.id }}</span>
+            <h3>{{ selectedOrder.title }}</h3>
+            <el-tag :type="selectedOrder.statusType" effect="plain">
+              {{ selectedOrder.statusLabel }}
+            </el-tag>
+          </div>
+        </div>
+        <dl class="order-detail-grid">
+          <div>
+            <dt>订单金额</dt>
+            <dd class="order-amount">¥{{ selectedOrder.amount.toLocaleString() }}</dd>
+          </div>
+          <div>
+            <dt>下单时间</dt>
+            <dd>{{ selectedOrder.date }}</dd>
+          </div>
+          <div>
+            <dt>交付方式</dt>
+            <dd>{{ selectedOrder.delivery }}</dd>
+          </div>
+          <div>
+            <dt>买家</dt>
+            <dd>{{ selectedOrder.buyer }}</dd>
+          </div>
+          <div>
+            <dt>卖家</dt>
+            <dd>{{ selectedOrder.seller }}</dd>
+          </div>
+          <div>
+            <dt>约定交付时间</dt>
+            <dd>{{ displayTime(selectedOrder.agreedDeliveryTime) || '尚未约定' }}</dd>
+          </div>
+          <div>
+            <dt>约定交付地点</dt>
+            <dd>{{ selectedOrder.agreedDeliveryPlace || '尚未约定' }}</dd>
+          </div>
+          <div v-if="selectedOrder.remark">
+            <dt>买家留言</dt>
+            <dd>{{ selectedOrder.remark }}</dd>
+          </div>
+          <div>
+            <dt>线下收款</dt>
+            <dd>{{ selectedOrder.paidOffline ? '卖家已登记收款' : '尚未登记收款' }}</dd>
+          </div>
+        </dl>
+        <OrderActions :key="selectedOrder.id" :order="selectedOrder" :user-id="user.id" @refresh="loadList('orders')" @busy="orderSaving = $event" @expired="reportError" />
+      </div>
+      <template #footer>
+        <el-button :disabled="orderSaving" @click="closeOrderDetail">关闭</el-button>
+        <el-button :disabled="orderSaving" :loading="orderLoading" @click="loadList('orders')">刷新订单</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>

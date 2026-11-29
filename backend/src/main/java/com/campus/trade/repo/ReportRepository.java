@@ -1,0 +1,34 @@
+package com.campus.trade.repo;
+
+import com.campus.trade.domain.*;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.*;
+import org.springframework.data.repository.query.Param;
+
+public interface ReportRepository
+        extends JpaRepository<ReportTicket, String>, JpaSpecificationExecutor<ReportTicket> {
+    List<ReportTicket> findByStatusOrderByCreatedAtDesc(ReportStatus status);
+
+    List<ReportTicket> findByReporterIdOrderByCreatedAtDesc(String reporterId);
+
+    /** BR-12：举报人 24 小时滚动窗口内的举报，用于同对象去重。 */
+    List<ReportTicket> findByReporterIdAndCreatedAtAfter(
+            String reporterId, LocalDateTime after);
+
+    long countByStatus(ReportStatus status);
+
+    /** ST-28：证据不足且超过补充期限的举报。 */
+    List<ReportTicket> findByStatusAndEvidenceDeadlineBefore(
+            ReportStatus status, LocalDateTime cutoff);
+
+    /** ST-34：7 日申诉期届满且无人申诉的处置单。 */
+    List<ReportTicket> findByStatusAndResolvedAtBefore(
+            ReportStatus status, LocalDateTime cutoff);
+
+    @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from ReportTicket r where r.id = :id")
+    Optional<ReportTicket> findByIdForUpdate(@Param("id") String id);
+
+}

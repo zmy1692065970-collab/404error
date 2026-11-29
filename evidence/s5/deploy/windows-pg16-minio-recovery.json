@@ -1,0 +1,135 @@
+{
+  "verifiedUtc": "2026-11-26T14:01:35.905Z",
+  "equal": true,
+  "before": {
+    "ids": {
+      "itemId": "a72a59bb-1928-4e19-9513-33f5a7228df6",
+      "orderId": "f4ebb1ec-e649-440d-ade8-ccf794030685",
+      "reportId": "55f94672-a12d-4f07-a441-1bdc175bc2d1",
+      "imageId": "156e9e87-30db-4e36-bd8a-3ed195c2317f",
+      "reportEvidenceId": "78c53e33-391a-4ab8-843d-7e0c9ab405c6",
+      "noticeId": "37b44fe3-29fc-4cf4-a5a9-594e530ae326"
+    },
+    "item": {
+      "id": "a72a59bb-1928-4e19-9513-33f5a7228df6",
+      "title": "恢复演练教材",
+      "price": 32.5,
+      "status": "RESERVED"
+    },
+    "order": {
+      "id": "f4ebb1ec-e649-440d-ade8-ccf794030685",
+      "itemId": "a72a59bb-1928-4e19-9513-33f5a7228df6",
+      "status": "PENDING_SELLER_CONFIRM",
+      "buyerId": "50f276cc-9391-4cba-890b-3b94c2ad54e1",
+      "sellerId": "fba5796e-ad61-4975-ba85-5dc939b7391d"
+    },
+    "sanction": {
+      "id": "6cf8523b-5a4a-4792-850a-5433194e99c8",
+      "reportId": "55f94672-a12d-4f07-a441-1bdc175bc2d1",
+      "type": "WARNING",
+      "typeLabel": "警告",
+      "level": 1,
+      "basisItems": "BR-13",
+      "reason": "演练核实商品描述不准确",
+      "status": "ACTIVE",
+      "executedAt": "2026-11-26T22:01:22.582987"
+    },
+    "notice": {
+      "id": "37b44fe3-29fc-4cf4-a5a9-594e530ae326",
+      "title": "您有新的订单待确认",
+      "content": "买家已对《恢复演练教材》下单，成交价 ¥32.50，约定交付 2026-11-28 14:01，地点 图书馆。请在 24 小时内确认，超时将自动取消。",
+      "templateCode": "ORDER_CREATED",
+      "transitionCode": "SMO-01-ST-14",
+      "refType": "ORDER",
+      "refId": "f4ebb1ec-e649-440d-ade8-ccf794030685",
+      "read": false,
+      "createdAt": "2026-11-26T22:01:22.618343"
+    },
+    "image": {
+      "id": "156e9e87-30db-4e36-bd8a-3ed195c2317f",
+      "bytes": 69,
+      "sha256": "4371149be76808ede2e39736bd07c9a9209f1d6207cfb3a530c7a2e84ab1a5a2"
+    },
+    "reportEvidence": {
+      "id": "78c53e33-391a-4ab8-843d-7e0c9ab405c6",
+      "bytes": 72,
+      "sha256": "99dc87cc8dd881aa3a3353b3bba9767b9f130346d18a735e3080c9c3b5cd8e92"
+    }
+  },
+  "after": {
+    "ids": {
+      "itemId": "a72a59bb-1928-4e19-9513-33f5a7228df6",
+      "orderId": "f4ebb1ec-e649-440d-ade8-ccf794030685",
+      "reportId": "55f94672-a12d-4f07-a441-1bdc175bc2d1",
+      "imageId": "156e9e87-30db-4e36-bd8a-3ed195c2317f",
+      "reportEvidenceId": "78c53e33-391a-4ab8-843d-7e0c9ab405c6",
+      "noticeId": "37b44fe3-29fc-4cf4-a5a9-594e530ae326"
+    },
+    "item": {
+      "id": "a72a59bb-1928-4e19-9513-33f5a7228df6",
+      "title": "恢复演练教材",
+      "price": 32.5,
+      "status": "RESERVED"
+    },
+    "order": {
+      "id": "f4ebb1ec-e649-440d-ade8-ccf794030685",
+      "itemId": "a72a59bb-1928-4e19-9513-33f5a7228df6",
+      "status": "PENDING_SELLER_CONFIRM",
+      "buyerId": "50f276cc-9391-4cba-890b-3b94c2ad54e1",
+      "sellerId": "fba5796e-ad61-4975-ba85-5dc939b7391d"
+    },
+    "sanction": {
+      "id": "6cf8523b-5a4a-4792-850a-5433194e99c8",
+      "reportId": "55f94672-a12d-4f07-a441-1bdc175bc2d1",
+      "type": "WARNING",
+      "typeLabel": "警告",
+      "level": 1,
+      "basisItems": "BR-13",
+      "reason": "演练核实商品描述不准确",
+      "status": "ACTIVE",
+      "executedAt": "2026-11-26T22:01:22.582987"
+    },
+    "notice": {
+      "id": "37b44fe3-29fc-4cf4-a5a9-594e530ae326",
+      "title": "您有新的订单待确认",
+      "content": "买家已对《恢复演练教材》下单，成交价 ¥32.50，约定交付 2026-11-28 14:01，地点 图书馆。请在 24 小时内确认，超时将自动取消。",
+      "templateCode": "ORDER_CREATED",
+      "transitionCode": "SMO-01-ST-14",
+      "refType": "ORDER",
+      "refId": "f4ebb1ec-e649-440d-ade8-ccf794030685",
+      "read": false,
+      "createdAt": "2026-11-26T22:01:22.618343"
+    },
+    "image": {
+      "id": "156e9e87-30db-4e36-bd8a-3ed195c2317f",
+      "bytes": 69,
+      "sha256": "4371149be76808ede2e39736bd07c9a9209f1d6207cfb3a530c7a2e84ab1a5a2"
+    },
+    "reportEvidence": {
+      "id": "78c53e33-391a-4ab8-843d-7e0c9ab405c6",
+      "bytes": 72,
+      "sha256": "99dc87cc8dd881aa3a3353b3bba9767b9f130346d18a735e3080c9c3b5cd8e92"
+    }
+  },
+  "runtime": {
+    "jarSha256": "F47F33B360107FBF8B6010F499E03EAE870D8EEDF59778D7C287EC2144331090",
+    "postgres": "postgres (PostgreSQL) 16.6",
+    "minio": "minio.exe version RELEASE.2025-10-15T17-29-55Z (commit-id=9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a)",
+    "jarMigrationVersions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "restoredFlywayVersion": 11,
+    "smokePassed": 29,
+    "smokeTotal": 29
+  }
+}
