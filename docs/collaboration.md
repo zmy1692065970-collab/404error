@@ -14,10 +14,8 @@
 | `docs/` | 团队总纲、需求分析、测试报告、接口清单、验收与工作记录 |
 | `evidence/` | 验收证据（冒烟 JSON、备份、部署记录） |
 | `软件需求：校园二手交易与物品流转平台/` | 需求规格说明书、架构方案、图表源文件与绘图工具 |
-| `工作包分工明细.xlsx`、`create_workpackages_excel.py` | 分工与工作包表格 |
-| `campus-trade-v1.zip`、`.upload-to-github/` | 历史打包产物，保留不改 |
 
-> 旧的 `campus-trade-server/`（早期课程脚手架）已于 2026-11-29 从 `main` 移除；需要查旧 SQL 或设计说明时，可在 `archive/main-2026-11-29` 分支或重构前的提交 `3dc1534` 中找到。
+> 2026-11-29 清理：旧的 `campus-trade-server/`（课程脚手架）、`campus-trade-v1.zip`（旧打包）、`.upload-to-github/`（推送用 bundle）、`工作包分工明细.xlsx` 与 `create_workpackages_excel.py` 已从 `main` 移除，只保留当前项目文件与需求文档；需要查旧内容时可在 `archive/main-2026-11-29` 分支或重构前的提交 `3dc1534` 中找到。
 
 ## 2. 分支约定
 
