@@ -2,6 +2,10 @@
 
 Vue 3 前端通过 Spring Boot REST API 操作商品、身份认证与审核。运行时使用 PostgreSQL 保存业务记录、Flyway 升级表结构、MinIO 保存私有图片。应用在启动时用 Hibernate 校验实体和表是否匹配。
 
+## 仓库结构与协作
+
+`main` 是唯一集成主线，需求文档与 S1–S5 代码都在这条线上。目录说明、分支命名、提交流程与本地验证命令见 [docs/collaboration.md](docs/collaboration.md)；团队总纲见 [docs/team-charter.md](docs/team-charter.md)。
+
 ## 本机 Windows 演示
 
 需要 Java 17、Maven、Node.js 20+ 和 pnpm 9+。本机已在 `%LOCALAPPDATA%/campus-trade-tools` 安装 PostgreSQL 16 和 MinIO。换机时把包含 bin、lib、share 的 Windows PostgreSQL 16 目录放在该目录下的 `pg16`，把 MinIO 服务端放在 `minio/minio.exe`。
