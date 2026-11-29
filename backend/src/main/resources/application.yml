@@ -35,6 +35,8 @@ minio:
   access-key: ${MINIO_ACCESS_KEY}
   secret-key: ${MINIO_SECRET_KEY}
   bucket: ${MINIO_BUCKET:campus-trade}
+governance:
+  supplement-days: ${REPORT_SUPPLEMENT_DAYS:0}
 item:
   price-min: ${ITEM_PRICE_MIN:0.10}
   price-max: ${ITEM_PRICE_MAX:5000.00}

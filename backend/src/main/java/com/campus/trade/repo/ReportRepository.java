@@ -20,8 +20,9 @@ public interface ReportRepository
     long countByStatus(ReportStatus status);
 
     /** ST-28：证据不足且超过补充期限的举报。 */
-    List<ReportTicket> findByStatusAndEvidenceDeadlineBefore(
-            ReportStatus status, LocalDateTime cutoff);
+    @Query("select r.id from ReportTicket r where r.status = :status and r.evidenceRequested = true "
+            + "and r.evidenceDeadline < :cutoff order by r.id")
+    List<String> findExpiredEvidenceIds(@Param("status") ReportStatus status, @Param("cutoff") LocalDateTime cutoff);
 
     /** ST-34：7 日申诉期届满且无人申诉的处置单。 */
     List<ReportTicket> findByStatusAndResolvedAtBefore(

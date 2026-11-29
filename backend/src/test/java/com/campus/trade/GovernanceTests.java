@@ -24,14 +24,24 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import com.campus.trade.service.ReportService;
+import com.campus.trade.service.GovernanceMaintenanceJob;
 
 /** S4 举报、处置、申诉与恢复的端到端回归。 */
-@SpringBootTest
+@SpringBootTest(properties = "governance.supplement-days=5")
 @AutoConfigureMockMvc
 @ActiveProfiles("demo")
 class GovernanceTests {
 
+    @Autowired ReportService reportService;
+    @Autowired GovernanceMaintenanceJob maintenance;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired ItemRepository items;
@@ -268,6 +278,69 @@ class GovernanceTests {
                                 .header("Authorization", auditor.header()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("VERIFYING"));
+    }
+
+    @Test
+    void expiredEvidenceReturnsToHumanReviewExactlyOnce() throws Exception {
+        checkSupplementRace(true, "20269731", "20269732");
+    }
+
+    @Test
+    void timelyEvidenceSurvivesConcurrentSweeps() throws Exception {
+        checkSupplementRace(false, "20269733", "20269734");
+    }
+
+    private void checkSupplementRace(boolean expired, String sellerNumber, String reporterNumber) throws Exception {
+        Session seller = verifiedStudent(sellerNumber);
+        Session reporter = verifiedStudent(reporterNumber);
+        Session reviewer = auditor();
+        String id = createReport(reporter, listedItem(seller.userId()), "FALSE_INFO");
+        reportService.claim(id, reviewer.userId());
+        var before = LocalDateTime.now();
+        var ticket = reportService.requestEvidence(id, reviewer.userId(), "请补交商品说明页");
+        assertFalse(ticket.getEvidenceDeadline().isBefore(before.plusDays(5)));
+        assertFalse(ticket.getEvidenceDeadline().isAfter(LocalDateTime.now().plusDays(5)));
+        if (expired) {
+            db.update("UPDATE report_ticket SET evidence_deadline=? WHERE id=?", before.minusSeconds(1), id);
+        }
+        String evidenceId = evidenceRow(reporter.userId());
+        String body = mapper.writeValueAsString(Map.of("evidence", List.of(evidenceId)));
+        var ready = new CyclicBarrier(3);
+        var pool = Executors.newFixedThreadPool(3);
+        try {
+            Callable<Void> sweep = () -> {
+                ready.await(10, TimeUnit.SECONDS);
+                maintenance.sweep();
+                return null;
+            };
+            var first = pool.submit(sweep);
+            var second = pool.submit(sweep);
+            var submit = pool.submit(() -> {
+                ready.await(10, TimeUnit.SECONDS);
+                return mvc.perform(post("/api/reports/" + id + "/evidence")
+                                .header("Authorization", reporter.header())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                        .andReturn().getResponse().getStatus();
+            });
+            assertEquals(expired ? 409 : 200, submit.get(20, TimeUnit.SECONDS));
+            first.get(20, TimeUnit.SECONDS);
+            second.get(20, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(expired ? 0 : 1, db.queryForObject(
+                "SELECT count(*) FROM report_evidence WHERE id=? AND report_id=?", Integer.class, evidenceId, id));
+        assertEquals(expired ? 1 : 0, db.queryForObject(
+                "SELECT count(*) FROM s1_notification WHERE entity_id=? AND state='EVIDENCE_EXPIRED'", Integer.class, id));
+        assertEquals(expired ? 1 : 0, db.queryForObject(
+                "SELECT count(*) FROM state_transition_log WHERE entity_type='REPORT' AND entity_id=? AND actor_id='SYSTEM'",
+                Integer.class, id));
+        assertEquals(0, db.queryForObject(
+                "SELECT count(*) FROM s1_notification WHERE entity_id=? AND state IN ('DISMISSED', 'EVIDENCE_EXPIRED') AND recipient_id=?",
+                Integer.class, id, seller.userId()));
+        assertEquals("PENDING", reportService.mineOne(id, reporter.userId()).status());
+        assertEquals("VERIFYING", reportService.claim(id, reviewer.userId()).getStatus().name());
     }
 
     @Test

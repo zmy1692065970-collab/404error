@@ -45,6 +45,17 @@ const reportNames = {
   EFFECTIVE: '处置生效',
 }
 
+function reportStatusLabel(row) {
+  if (row.canSupplement) return '待补充证据'
+  if (row.status === 'PENDING' && row.evidenceDeadline) return '补证已截止'
+  return reportNames[row.status] || row.status
+}
+
+function supplementDeadline(row) {
+  if (row.evidenceDeadline) return row.evidenceDeadline.replace('T', ' ').slice(0, 16)
+  return row.canSupplement ? '未设期限' : '—'
+}
+
 function day(value) {
   return value ? String(value).slice(0, 10) : '—'
 }
@@ -210,14 +221,14 @@ async function submitSupplement() {
         <el-table-column prop="description" label="描述" min-width="240" />
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
-            <el-tag effect="plain">{{ row.status === 'PENDING' && row.evidenceDeadline ? '待补充证据' : reportNames[row.status] || row.status }}</el-tag>
+            <el-tag effect="plain">{{ reportStatusLabel(row) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="提交日期" width="120">
           <template #default="{ row }">{{ day(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="补充截止" width="120">
-          <template #default="{ row }">{{ row.evidenceDeadline ? day(row.evidenceDeadline) : '—' }}</template>
+        <el-table-column label="补充截止" min-width="155">
+          <template #default="{ row }">{{ supplementDeadline(row) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="120">
           <template #default="{ row }">

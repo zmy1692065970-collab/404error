@@ -4,6 +4,7 @@ import com.campus.trade.api.*;
 import com.campus.trade.domain.*;
 import com.campus.trade.repo.*;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -25,7 +26,7 @@ import java.util.regex.Pattern;
 @Transactional
 public class ReportService {
     private static final int APPEAL_DAYS = 7;
-    private static final int SUPPLEMENT_DAYS = 3;
+    private final int supplementDays;
     private static final int DELIST_DAYS = 7;
     private static final int RESTRICT_DAYS = 30;
     private static final Pattern BASIS = Pattern.compile("(BR|FR)-\\d{2,3}");
@@ -51,7 +52,10 @@ public class ReportService {
             ReportEvidenceStore evidence,
             RestorationService restoration,
             GovernanceNotifier notifier,
-            JdbcTemplate db) {
+            JdbcTemplate db,
+            @Value("${governance.supplement-days}") int supplementDays) {
+        if (supplementDays < 0) throw new IllegalArgumentException("补证期限不能为负数");
+        this.supplementDays = supplementDays;
         this.reports = reports;
         this.sanctions = sanctions;
         this.appeals = appeals;
@@ -167,6 +171,7 @@ public class ReportService {
             throw BusinessError.conflict("该举报已由其他人员领取");
         if (ticket.getReportedUserId().equals(actor))
             throw BusinessError.forbidden("不得处理与自己有关的举报");
+        ticket.setEvidenceRequested(false);
         ticket.setClaimedBy(actor);
         ticket.setClaimedAt(LocalDateTime.now());
         ticket.setEvidenceDeadline(null);
@@ -175,7 +180,7 @@ public class ReportService {
         return ticket;
     }
 
-    /** ST-35：证据不足退回待受理，并给出 3 日补充期限。 */
+    /** ST-35：证据不足退回待受理，并告知举报人需要补交的材料。 */
     public ReportTicket requestEvidence(String id, String actor, String reason) {
         requireRole(actor, Role.AUDITOR, "仅审核员可要求补充证据");
         ReportTicket ticket = lock(id);
@@ -185,13 +190,15 @@ public class ReportService {
         ticket.setEvidenceRequestReason(text);
         ticket.setClaimedBy(null);
         ticket.setClaimedAt(null);
-        ticket.setEvidenceDeadline(LocalDateTime.now().plusDays(SUPPLEMENT_DAYS));
+        ticket.setEvidenceRequested(true);
+        ticket.setEvidenceDeadline(supplementDays == 0 ? null : LocalDateTime.now().plusDays(supplementDays));
         move(ticket, ReportStatus.PENDING, actor, "要求补充证据：" + text);
         notifier.notify(
                 ticket.getReporterId(),
                 id,
                 "EVIDENCE_REQUIRED",
-                "请在 " + SUPPLEMENT_DAYS + " 日内补充证据，逾期将驳回。审核员说明：" + text);
+                (supplementDays == 0 ? "请在工作人员重新领取核实前补充证据。"
+                        : "请在 " + supplementDays + " 日内补充证据，逾期将转人工核实。") + "审核员说明：" + text);
         return ticket;
     }
 
@@ -200,12 +207,13 @@ public class ReportService {
         ReportTicket ticket = lock(id);
         if (!ticket.getReporterId().equals(reporterId))
             throw BusinessError.forbidden("无权补充该举报");
-        if (ticket.getStatus() != ReportStatus.PENDING || ticket.getEvidenceDeadline() == null)
+        if (ticket.getStatus() != ReportStatus.PENDING || !ticket.isEvidenceRequested())
             throw BusinessError.conflict("该举报当前不需要补充证据");
-        if (ticket.getEvidenceDeadline().isBefore(LocalDateTime.now()))
-            throw BusinessError.conflict("补充期限已过，举报将按证据不足驳回");
+        if (ticket.getEvidenceDeadline() != null && ticket.getEvidenceDeadline().isBefore(LocalDateTime.now()))
+            throw BusinessError.conflict("补充期限已过，举报将交由工作人员核实");
         requireTextList(evidenceIds);
         evidence.attach(id, reporterId, evidenceIds);
+        ticket.setEvidenceRequested(false);
         ticket.setEvidenceDeadline(null);
         move(ticket, ReportStatus.PENDING, reporterId, "举报人补充证据");
         notifier.notify(
@@ -636,26 +644,21 @@ public class ReportService {
         }
     }
 
-    /** ST-28：证据不足且逾期未补充的举报驳回。 */
-    @Transactional
-    public void dismissUnsupplemented() {
-        for (ReportTicket ticket : reports.findByStatusAndEvidenceDeadlineBefore(
-                ReportStatus.PENDING, LocalDateTime.now())) {
-            ticket.setResolution("DISMISSED");
-            ticket.setResolutionReason("证据不足且未在期限内补充");
-            ticket.setResolvedBy("SYSTEM");
-            ticket.setResolvedAt(LocalDateTime.now());
-            move(ticket, ReportStatus.DISMISSED, "SYSTEM", "证据不足逾期未补充");
-            notifier.notify(
-                    ticket.getReporterId(),
-                    ticket.getId(),
-                    "DISMISSED",
-                    "因证据不足且未在期限内补充，举报已驳回。");
-            notifier.notify(
-                    ticket.getReportedUserId(),
-                    ticket.getId(),
-                    "DISMISSED",
-                    "关于你的举报因证据不足已驳回。");
+    /** 到期只关闭本轮补证窗口，保留举报供工作人员重新领取。 */
+    public void returnExpiredEvidenceToQueue() {
+        LocalDateTime cutoff = LocalDateTime.now();
+        for (String id : reports.findExpiredEvidenceIds(ReportStatus.PENDING, cutoff)) {
+            // 与补交共享行锁。取得锁时，另一任务可能已经处理了这次补证。
+            ReportTicket ticket = lock(id);
+            if (ticket.getStatus() != ReportStatus.PENDING || !ticket.isEvidenceRequested()
+                    || ticket.getEvidenceDeadline() == null || !ticket.getEvidenceDeadline().isBefore(cutoff)) {
+                continue;
+            }
+            ticket.setEvidenceRequested(false);
+            ticket.setEvidenceDeadline(null);
+            move(ticket, ReportStatus.PENDING, "SYSTEM", "补证期限已过，转人工核实");
+            notifier.notify(ticket.getReporterId(), id, "EVIDENCE_EXPIRED",
+                    "补证期限已过，举报已回到待受理队列，工作人员将根据现有材料核实。");
         }
     }
 
@@ -767,8 +770,8 @@ public class ReportService {
                 ticket.getResolutionReason(),
                 ticket.getEvidenceDeadline(),
                 ticket.getStatus() == ReportStatus.PENDING
-                        && ticket.getEvidenceDeadline() != null
-                        && !ticket.getEvidenceDeadline().isBefore(LocalDateTime.now()),
+                        && ticket.isEvidenceRequested()
+                        && (ticket.getEvidenceDeadline() == null || !ticket.getEvidenceDeadline().isBefore(LocalDateTime.now())),
                 ticket.getEvidenceRequestReason(),
                 ticket.getCreatedAt(),
                 ticket.getResolvedAt());
