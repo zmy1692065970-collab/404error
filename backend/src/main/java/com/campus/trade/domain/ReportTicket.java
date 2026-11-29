@@ -56,6 +56,10 @@ public class ReportTicket {
     /** 证据不足时要求补充的截止时间；逾期按 ST-28 驳回。 */
     private LocalDateTime evidenceDeadline;
 
+    /** 最近一次补证要求，供举报人补交时对照。 */
+    @Column(length = 300)
+    private String evidenceRequestReason;
+
     /** 审核员的建议：DISMISS 或 SANCTION，须由管理员决定。 */
     @Column(length = 32)
     private String suggestion;

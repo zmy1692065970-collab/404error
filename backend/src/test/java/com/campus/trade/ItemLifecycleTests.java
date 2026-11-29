@@ -75,12 +75,27 @@ class ItemLifecycleTests {
         return new MockMultipartFile("file", "photo.png", "image/png", buffer.toByteArray());
     }
 
+    long version(String id) {
+        return items.findById(id).orElseThrow().getVersion();
+    }
+
     String pending() throws Exception {
         String id = service.create(seller, form("0.10")).getId();
         service.addImage(id, seller, photo(1));
         service.submit(id, seller);
-        service.claim(id, auditor);
+        service.claim(id, auditor, version(id));
         return id;
+    }
+
+    @Test
+    void databaseRequiresReasonOnlyForRejectedAudits() {
+        String insert = "INSERT INTO audit_record(id, approved, reject_reason) VALUES (?, ?, ?)";
+        for (String reason : Arrays.asList(null, "", " \t\n", "　")) {
+            assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                    () -> db.update(insert, UUID.randomUUID().toString(), false, reason));
+        }
+        assertEquals(1, db.update(insert, UUID.randomUUID().toString(), false, "请补清晰图片"));
+        assertEquals(1, db.update(insert, UUID.randomUUID().toString(), true, null));
     }
 
     @Test
@@ -91,17 +106,77 @@ class ItemLifecycleTests {
                 + "(aggregate_id <> '" + id + "' OR event_type <> 'ITEM_APPROVED')");
         try {
             assertThrows(RuntimeException.class,
-                    () -> service.audit(id, auditor, new AuditRequest(true, null)));
+                    () -> service.audit(id, auditor, new AuditRequest(true, null, version(id))));
             assertEquals(ItemStatus.PENDING_REVIEW, items.findById(id).orElseThrow().getStatus());
             assertEquals(0, db.queryForObject("SELECT count(*) FROM state_transition_log "
                     + "WHERE entity_id=? AND next_state='LISTED'", Integer.class, id));
         } finally {
             db.execute("ALTER TABLE event_outbox DROP CONSTRAINT qa_refuse_approval");
         }
-        service.audit(id, auditor, new AuditRequest(true, null));
+        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
         scanner.scanOnce();
         assertEquals(1, db.queryForObject("SELECT count(*) FROM event_outbox "
                 + "WHERE aggregate_id=? AND event_type='ITEM_APPROVED'", Integer.class, id));
+    }
+
+    @Test
+    void onlyOneReviewerCanClaimAndDecideOnTheSameSubmission() throws Exception {
+        String id = service.create(seller, form("3.50")).getId();
+        service.addImage(id, seller, photo(1));
+        long submittedVersion = service.submit(id, seller).getVersion();
+        List<String> reviewers = List.of(auditor, account(Role.AUDITOR));
+        var start = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Integer>> outcomes = new ArrayList<>();
+            for (String reviewer : reviewers) {
+                outcomes.add(pool.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    try {
+                        service.claim(id, reviewer, submittedVersion);
+                        return 200;
+                    } catch (BusinessError error) {
+                        return error.status;
+                    }
+                }));
+            }
+            List<Integer> statuses = List.of(outcomes.get(0).get(10, TimeUnit.SECONDS),
+                    outcomes.get(1).get(10, TimeUnit.SECONDS));
+            assertEquals(List.of(200, 409), statuses.stream().sorted().toList());
+            Item claimed = items.findById(id).orElseThrow();
+            String winner = reviewers.get(statuses.indexOf(200));
+            String other = reviewers.get(statuses.indexOf(409));
+            assertEquals(winner, claimed.getClaimedBy());
+            var decision = new AuditRequest(true, null, claimed.getVersion());
+            // 即使另一位审核员刷新到了最新版本，也不能代替领取人提交结论。
+            assertEquals(409, assertThrows(BusinessError.class,
+                    () -> service.audit(id, other, decision)).status);
+            assertEquals(ItemStatus.LISTED, service.audit(id, winner, decision).getStatus());
+            assertEquals(List.of(winner), db.queryForList(
+                    "SELECT auditor_id FROM audit_record WHERE item_id=?", String.class, id));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void stalePageCannotClaimOrDecideOnResubmittedItem() throws Exception {
+        String id = pending();
+        long oldVersion = version(id);
+        service.audit(id, auditor, new AuditRequest(false, "请核实价格", oldVersion));
+        service.edit(id, seller, form("3.50"));
+        Item submitted = service.submit(id, seller);
+        assertEquals(409, assertThrows(BusinessError.class,
+                () -> service.claim(id, auditor, oldVersion)).status);
+        Item claimed = service.claim(id, auditor, submitted.getVersion());
+        for (boolean approve : List.of(true, false)) {
+            assertEquals(409, assertThrows(BusinessError.class,
+                    () -> service.audit(id, auditor, new AuditRequest(approve, "旧页面", oldVersion))).status);
+        }
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM audit_record WHERE item_id=?", Integer.class, id));
+        assertEquals(ItemStatus.PENDING_REVIEW, items.findById(id).orElseThrow().getStatus());
+        assertEquals(ItemStatus.LISTED, service.audit(id, auditor,
+                new AuditRequest(true, null, claimed.getVersion())).getStatus());
     }
 
     @Test
@@ -109,27 +184,30 @@ class ItemLifecycleTests {
         String id = pending();
         assertThrows(
                 BusinessError.class,
-                () -> service.audit(id, account(Role.AUDITOR), new AuditRequest(true, null)));
+                () -> service.audit(id, account(Role.AUDITOR), new AuditRequest(true, null, version(id))));
         assertThrows(
                 BusinessError.class,
-                () -> service.audit(id, auditor, new AuditRequest(false, "  ")));
+                () -> service.audit(id, auditor, new AuditRequest(false, "  ", version(id))));
         assertEquals(
                 ItemStatus.REJECTED,
-                service.audit(id, auditor, new AuditRequest(false, "请核实定价")).getStatus());
+                service.audit(id, auditor, new AuditRequest(false, "请核实定价", version(id))).getStatus());
+        var rejected = service.mine(seller).stream()
+                .filter(item -> id.equals(item.getId())).findFirst().orElseThrow();
+        assertEquals("请核实定价", rejected.getRejectReason());
         assertThrows(BusinessError.class, () -> service.submit(id, seller));
         service.edit(id, seller, form("3.50"));
         service.edit(id, seller, form("0.1"));
         assertThrows(BusinessError.class, () -> service.submit(id, seller));
         service.edit(id, seller, form("5000.00"));
         assertEquals(ItemStatus.PENDING_REVIEW, service.submit(id, seller).getStatus());
-        service.claim(id, auditor);
+        service.claim(id, auditor, version(id));
         assertEquals(
                 ItemStatus.LISTED,
-                service.audit(id, auditor, new AuditRequest(true, null)).getStatus());
+                service.audit(id, auditor, new AuditRequest(true, null, version(id))).getStatus());
         assertEquals(ItemStatus.DELISTED, service.offShelf(id, seller).getStatus());
         assertEquals(ItemStatus.PENDING_REVIEW, service.onShelf(id, seller).getStatus());
-        service.claim(id, auditor);
-        service.audit(id, auditor, new AuditRequest(true, null));
+        service.claim(id, auditor, version(id));
+        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
         assertEquals(ItemStatus.PENDING_REVIEW, service.edit(id, seller, form("9.90")).getStatus());
         scanner.scanOnce();
         assertEquals(4, db.queryForObject("""
@@ -174,8 +252,8 @@ class ItemLifecycleTests {
         assertEquals(8, service.imageLinks(id, seller).size());
         service.submit(id, seller);
         assertEquals(8, service.imageLinks(id, auditor).size());
-        service.claim(id, auditor);
-        service.audit(id, auditor, new AuditRequest(true, null));
+        service.claim(id, auditor, version(id));
+        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
         assertEquals(8, service.imageLinks(id, null).size());
         service.addImage(id, seller, photo(10));
         assertEquals(ItemStatus.PENDING_REVIEW, items.findById(id).orElseThrow().getStatus());
@@ -230,7 +308,7 @@ class ItemLifecycleTests {
                 String id = pending();
                 candidates.add(id);
                 attempts.add(new PostgresRace.Attempt("approve", () -> {
-                    service.audit(id, auditor, new AuditRequest(true, null));
+                    service.audit(id, auditor, new AuditRequest(true, null, version(id)));
                     return "listed";
                 }));
             }
@@ -264,7 +342,7 @@ class ItemLifecycleTests {
                                 () -> {
                                     start.await();
                                     try {
-                                        service.audit(id, auditor, new AuditRequest(true, null));
+                                        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
                                         return true;
                                     } catch (BusinessError ex) {
                                         assertEquals("RULE_VIOLATION", ex.code);

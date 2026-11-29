@@ -36,6 +36,10 @@ const showAuth = ref(false)
 const authMode = ref('login')
 const user = ref(null)
 const isLoggedIn = computed(() => Boolean(user.value))
+const studentView = computed(() => !user.value || user.value.role === 'STUDENT')
+const canReadTrades = computed(() => user.value?.role === 'STUDENT' &&
+  user.value.verificationStatus === 'VERIFIED' && ['ACTIVE', 'RESTRICTED'].includes(user.value.accountStatus))
+const canStartTrade = computed(() => canReadTrades.value && user.value.accountStatus === 'ACTIVE')
 const canAudit = computed(() => user.value?.role === 'AUDITOR')
 // 治理工作台对管理员与审核员同时开放：审核员领取核实，管理员决定处置与复核。
 const canGovern = computed(() => ['ADMIN', 'AUDITOR'].includes(user.value?.role))
@@ -94,6 +98,7 @@ const buying = ref(false)
 const orderSaving = ref(false)
 const showOrderDetail = ref(false)
 const auditRows = ref([])
+const auditLoading = ref(false)
 const form = ref({
   username: '',
   password: '',
@@ -156,6 +161,11 @@ function navigate(target, options) {
     !requireLogin()
   )
     return
+  if (['publish', 'orders', 'favorites'].includes(target) && !studentView.value) return
+  if (target === 'orders' && !canReadTrades.value) {
+    ElMessage.info('完成学生认证后即可查看交易订单')
+    target = 'profile'
+  }
   if (target === 'admin' && !canGovern.value) return
   publishEditId.value = target === 'publish' ? options?.editId || '' : ''
   buying.value = false
@@ -259,7 +269,7 @@ async function loadFavorites() {
   if (!user.value) return
   const revision = ++favoriteRevision
   favoriteError.value = ''
-  if (user.value.role !== 'STUDENT' || user.value.verificationStatus !== 'VERIFIED') {
+  if (!canReadTrades.value) {
     favoriteError.value = '收藏功能仅对已认证学生开放'
     favoriteRows.value = []
     return
@@ -433,8 +443,8 @@ async function loadList(target) {
     } else if (target === 'admin') {
       // 商品审核队列只对审核员开放（/api/admin/items/pending 需要 ROLE_AUDITOR），
       // 管理员进治理工作台时不应再请求它，否则会收到 403 并显示“没有操作权限”。
-      auditRows.value = []
       if (!canAudit.value) return
+      auditLoading.value = true
       const rows = await api.adminAudit()
       if (revision === listRevision)
         auditRows.value = rows.map((row) => ({
@@ -448,10 +458,11 @@ async function loadList(target) {
   } catch (error) {
     if (revision === listRevision) {
       listError.value = error.message
-      reportError(error)
+      if (error.status === 401) reportError(error)
     }
   } finally {
     if (revision === listRevision && target === 'orders') orderLoading.value = false
+    if (revision === listRevision && target === 'admin') auditLoading.value = false
   }
 }
 
@@ -478,10 +489,11 @@ async function claim(row) {
   if (busy.value) return
   busy.value = true
   try {
-    await api.request('/review-queue/' + row.id + '/claim', { method: 'PUT' })
+    await api.claimItem(row.id, row.version)
     await loadList('admin')
   } catch (error) {
     reportError(error)
+    if (error.status === 409) await loadList('admin')
   } finally {
     busy.value = false
   }
@@ -494,15 +506,22 @@ async function audit(row, approved) {
     let reason = ''
     if (!approved) {
       const input = await ElMessageBox.prompt('请输入给卖家的驳回原因', '驳回商品', {
-        inputValidator: (value) => Boolean(value?.trim()) || '请填写驳回原因',
+        inputValidator: (value) => {
+          const reason = value?.trim() || ''
+          if (!reason) return '请填写驳回原因'
+          return reason.length <= 255 || '驳回原因最多 255 字'
+        },
       })
       reason = input.value.trim()
     }
-    await api.approveItem(row.id, approved, reason)
+    await api.approveItem(row.id, row.version, approved, reason)
     await loadList('admin')
     ElMessage.success(approved ? '已通过审核' : '已驳回商品')
   } catch (error) {
-    if (error instanceof Error) reportError(error)
+    if (error instanceof Error) {
+      reportError(error)
+      if (error.status === 409) await loadList('admin')
+    }
   } finally {
     busy.value = false
   }
@@ -581,10 +600,10 @@ onMounted(async () => {
         const savedPage = sessionStorage.getItem('campus-order-page')
         if (savedPage && page.value === 'home') {
           const [account, orderId] = JSON.parse(savedPage)
-          if (account === restored.id) {
+          if (account === restored.id && canReadTrades.value) {
             navigate('orders')
             if (orderId) openOrderDetail({ id: orderId })
-          }
+          } else sessionStorage.removeItem('campus-order-page')
         }
         await loadFavorites()
       }
@@ -622,7 +641,7 @@ onMounted(async () => {
           >
             逛一逛
           </button>
-          <button :class="{ active: page === 'publish' }" @click="navigate('publish')">
+          <button v-if="studentView" :class="{ active: page === 'publish' }" @click="navigate('publish')">
             发布闲置
           </button>
           <button
@@ -632,8 +651,11 @@ onMounted(async () => {
           >
             我的商品
           </button>
-          <button :class="{ active: page === 'orders' }" @click="navigate('orders')">
+          <button v-if="studentView" :class="{ active: page === 'orders' }" @click="navigate('orders')">
             我的订单
+          </button>
+          <button v-if="canGovern" :class="{ active: page === 'admin' }" @click="navigate('admin')">
+            治理工作台
           </button>
         </nav>
         <div class="top-actions">
@@ -652,7 +674,7 @@ onMounted(async () => {
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item @click="navigate('profile')">个人中心</el-dropdown-item>
-                <el-dropdown-item @click="navigate('favorites')">我的收藏</el-dropdown-item>
+                <el-dropdown-item v-if="studentView" @click="navigate('favorites')">我的收藏</el-dropdown-item>
                 <el-dropdown-item v-if="canGovern" @click="navigate('admin')">
                   治理工作台
                 </el-dropdown-item>
@@ -664,12 +686,13 @@ onMounted(async () => {
       </div>
     </header>
 
-    <div v-if="page !== 'home' && page !== 'detail'" class="page-heading">
+    <div v-if="page !== 'home' && page !== 'detail'" class="page-heading" :class="{ 'workbench-banner': page === 'admin' }">
       <div class="content-width">
         <div>
-          <span class="eyebrow">拾光 · {{ page === 'admin' ? '管理端' : '个人空间' }}</span>
+          <span class="eyebrow">{{ page === 'admin' ? (canAudit ? '审核员工作区' : '管理员工作区') : '拾光 · 个人空间' }}</span>
           <h1>{{ pageMeta[0] }}</h1>
-          <p>{{ pageMeta[1] }}</p>
+          <p v-if="page === 'admin'">{{ canAudit ? '审核待上架商品，核实校园交易举报。' : '处理交易纠纷、决定举报处置，并复核申诉。' }}</p>
+          <p v-else>{{ pageMeta[1] }}</p>
         </div>
       </div>
     </div>
@@ -722,7 +745,7 @@ onMounted(async () => {
               {{ category }}
               <el-icon v-if="activeCategory === category"><ArrowRight /></el-icon>
             </button>
-            <div class="aside-card">
+            <div v-if="studentView" class="aside-card">
               <span>想让闲置变现？</span>
               <b>发布一件商品</b>
               <button @click="navigate('publish')">
@@ -778,6 +801,7 @@ onMounted(async () => {
                   <ItemPhotos :id="item.id" :title="item.title" />
                   <span class="condition">{{ item.condition }}</span>
                   <button
+                    v-if="!user || canStartTrade || (canReadTrades && favoriteIds.has(item.id))"
                     class="heart"
                     :class="{ liked: favoriteIds.has(item.id) }"
                     @click.stop="toggleFavorite(item)"
@@ -839,13 +863,13 @@ onMounted(async () => {
                   <small>卖家评价 · {{ selectedItem.sellerRating }}</small>
                   <small v-if="selectedItem.ratingBreakdown">{{ selectedItem.ratingBreakdown }}</small>
                 </div>
-                <el-button v-if="!user || selectedItem.sellerId !== user.id" text :loading="startingConsultation" @click="startConsultation(selectedItem)">
+                <el-button v-if="!user || (canStartTrade && selectedItem.sellerId !== user.id)" text :loading="startingConsultation" @click="startConsultation(selectedItem)">
                   咨询卖家
                   <el-icon><ArrowRight /></el-icon>
                 </el-button>
               </div>
               <div class="detail-actions">
-                <el-button size="large" @click="toggleFavorite(selectedItem)">
+                <el-button v-if="!user || canStartTrade || (canReadTrades && favoriteIds.has(selectedItem.id))" size="large" @click="toggleFavorite(selectedItem)">
                   <el-icon>
                     <StarFilled v-if="favoriteIds.has(selectedItem?.id)" />
                     <Star v-else />
@@ -855,13 +879,13 @@ onMounted(async () => {
                 <el-button
                   type="primary"
                   size="large"
-                  v-if="selectedItem.sellerId !== user?.id"
+                  v-if="(!user || canStartTrade) && selectedItem.sellerId !== user?.id"
                   @click="startOrder"
                 >
                   我想要
                 </el-button>
                 <el-button
-                  v-if="user && selectedItem.sellerId !== user.id"
+                  v-if="canStartTrade && selectedItem.sellerId !== user.id"
                   size="large"
                   @click="openReport(selectedItem)"
                 >
@@ -916,7 +940,7 @@ onMounted(async () => {
         <div class="order-tabs">
           <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">通知中心</button>
           <button :class="{ active: messageTab === 'records' }" @click="messageTab = 'records'">交易与审核记录</button>
-          <button :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
+          <button v-if="canReadTrades" :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
         </div>
         <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'" />
         <NoticeInbox v-else-if="messageTab === 'records'" :key="user.id" />
@@ -965,6 +989,10 @@ onMounted(async () => {
               <span>订单号 {{ order.id }}</span>
               <h3>{{ order.title }}</h3>
               <small>{{ order.date }} · {{ order.delivery }}</small>
+              <small v-if="order.status === 'PENDING_HANDOVER'">
+                已确认的交付约定：{{ displayTime(order.agreedDeliveryTime) || '时间待定' }} ·
+                {{ order.agreedDeliveryPlace || '地点待定' }}
+              </small>
             </div>
             <strong>¥{{ order.amount.toLocaleString() }}</strong>
             <el-tag :type="order.statusType" effect="plain">{{ order.statusLabel }}</el-tag>
@@ -982,22 +1010,23 @@ onMounted(async () => {
       </template>
       <template v-else-if="page === 'admin'">
         <section class="admin-page">
-          <div v-if="canAudit" class="form-card audit-card">
-            <div class="split-title">
+          <div v-if="canAudit" class="workbench-panel">
+            <header class="workbench-heading">
               <div>
-                <span class="eyebrow">MODERATION QUEUE</span>
                 <h2>商品审核</h2>
+                <p>领取待审核商品，查看图片和发布信息后决定是否上架。</p>
               </div>
-              <el-button @click="loadList('admin')">刷新队列</el-button>
-            </div>
-            <el-table :data="auditRows" style="width: 100%">
+              <el-button :loading="auditLoading" @click="loadList('admin')">刷新队列</el-button>
+            </header>
+            <el-table v-loading="auditLoading" :data="auditRows" row-key="id" :empty-text="listError ? '审核队列读取失败' : '暂无待审核商品'">
               <el-table-column label="商品" min-width="280">
                 <template #default="{ row }">
                   <div class="table-product">
-                    <ItemPhotos :id="row.id" :title="row.title" gallery />
+                    <ItemPhotos :id="row.id" :title="row.title" :revision="row.version" preview />
                     <span>
                       <b>{{ row.title }}</b>
                       <small>{{ row.category }} · ¥{{ row.price }}</small>
+                      <small>{{ conditions[row.itemCondition] || '成色未填写' }} · {{ deliveryMethods[row.deliveryMethod] || '交付方式未填写' }}</small>
                       <small>{{ row.description }}</small>
                     </span>
                   </div>

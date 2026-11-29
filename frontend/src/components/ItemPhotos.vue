@@ -2,9 +2,10 @@
 import { ref, watch } from 'vue'
 import { api } from '../api/client'
 
-const props = defineProps({ id: String, title: String, gallery: Boolean, revision: Number })
+const props = defineProps({ id: String, title: String, gallery: Boolean, preview: Boolean, revision: Number })
 const images = ref([])
 const failed = ref(false)
+const previewIndex = ref(null)
 watch(
   () => [props.id, props.revision],
   async ([id], _, onCleanup) => {
@@ -12,6 +13,7 @@ watch(
     onCleanup(() => {
       current = false
     })
+    previewIndex.value = null
     images.value = []
     failed.value = false
     if (!id) return
@@ -26,7 +28,25 @@ watch(
 )
 </script>
 <template>
-  <div v-if="gallery && images.length" class="photo-gallery">
+  <div v-if="preview && images.length" class="audit-photos">
+    <button
+      v-for="(photo, index) in images"
+      :key="photo.id"
+      type="button"
+      :aria-label="'放大' + title + '第' + (index + 1) + '张图片'"
+      @click="previewIndex = index"
+    >
+      <img :src="photo.url" alt="" loading="lazy" />
+    </button>
+    <el-image-viewer
+      v-if="previewIndex !== null"
+      :url-list="images.map(photo => photo.url)"
+      :initial-index="previewIndex"
+      teleported
+      @close="previewIndex = null"
+    />
+  </div>
+  <div v-else-if="gallery && images.length" class="photo-gallery">
     <img
       v-for="photo in images"
       :key="photo.id"
@@ -39,6 +59,20 @@ watch(
   <span v-else class="no-photo">{{ failed ? '图片暂不可用' : '暂无图片' }}</span>
 </template>
 <style scoped>
+.audit-photos {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 4px;
+}
+.audit-photos button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.audit-photos img {
+  display: block;
+}
 .photo-gallery {
   display: grid;
   gap: 8px;

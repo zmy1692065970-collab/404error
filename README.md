@@ -6,6 +6,8 @@ Vue 3 前端通过 Spring Boot REST API 操作商品、身份认证与审核。�
 
 `main` 是唯一集成主线，需求文档与 S1–S5 代码都在这条线上。目录说明、分支命名、提交流程与本地验证命令见 [docs/collaboration.md](docs/collaboration.md)；团队总纲见 [docs/team-charter.md](docs/team-charter.md)。
 
+本分支的接口约定见[软件架构设计方案（讨论稿）](docs/软件架构设计方案_讨论稿（3）.md)。
+
 ## 本机 Windows 演示
 
 需要 Java 17、Maven、Node.js 20+ 和 pnpm 9+。本机已在 `%LOCALAPPDATA%/campus-trade-tools` 安装 PostgreSQL 16 和 MinIO。换机时把包含 bin、lib、share 的 Windows PostgreSQL 16 目录放在该目录下的 `pg16`，把 MinIO 服务端放在 `minio/minio.exe`。
@@ -125,7 +127,14 @@ docker compose logs app
 
 ## S5 通知与本地验收
 
-登录后点击顶部铃铛，进入「通知中心」查看订单和审核的站内消息。历史交易与审核记录、买卖双方的商品咨询各有独立入口。Flyway V9 在后端启动时创建通知、待投递事件及定时任务记录三张表。首次安装使用协作分支的 V9。已经运行过任一版本 V9 的数据库会自动匹配原始脚本和校验和，然后升级到共同的 V10、V11。
+登录后点击顶部铃铛，进入「通知中心」查看订单和审核的站内消息。历史交易与审核记录、买卖双方的商品咨询各有独立入口。Flyway V9 在后端启动时创建通知、待投递事件及定时任务记录三张表。首次安装使用协作分支的 V9。已经运行过任一版本 V9 的数据库会自动匹配原始脚本和校验和，然后升级到共同的 V10 至 V12。V12 会校验已有审核记录。如果升级提示违反 `ck_audit_rejection_reason`，可先执行下面的查询，按审核原始记录补齐理由后重新启动。
+
+~~~sql
+SELECT id, item_id, auditor_id, created_at
+FROM audit_record
+WHERE NOT approved
+  AND (reject_reason IS NULL OR length(regexp_replace(reject_reason, '^[\s　]+$', '')) = 0);
+~~~
 
 为端到端测试启动一个使用独立 PostgreSQL 数据库和 MinIO 测试桶的 demo 实例。在项目根目录执行以下命令，把端口改成该实例的实际端口。脚本会注册测试账号，用预置的演示买家及卖家完成一笔真实交易，并校验通知投递与已读状态。测试结果写入 `evidence/s5/smoke`。
 
