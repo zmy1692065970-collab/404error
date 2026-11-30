@@ -1,4 +1,17 @@
 spring:
+  mail:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${SMTP_STARTTLS:true}
+      mail.smtp.starttls.required: ${SMTP_STARTTLS:true}
+      mail.smtp.ssl.checkserveridentity: true
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
   profiles:
     default: prod
   jackson:
@@ -28,13 +41,17 @@ app:
     mode: formal
     endpoint: ${IDENTITY_ENDPOINT:}
     secret: ${IDENTITY_SECRET:}
-    fallback-enabled: false
+    fallback-enabled: ${IDENTITY_FALLBACK_ENABLED:false}
+    email-domain: ${IDENTITY_EMAIL_DOMAIN:}
+    mail-from: ${SMTP_FROM:}
 minio:
   endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
   public-endpoint: ${MINIO_PUBLIC_ENDPOINT:${minio.endpoint}}
   access-key: ${MINIO_ACCESS_KEY}
   secret-key: ${MINIO_SECRET_KEY}
   bucket: ${MINIO_BUCKET:campus-trade}
+governance:
+  supplement-days: ${REPORT_SUPPLEMENT_DAYS:0}
 item:
   price-min: ${ITEM_PRICE_MIN:0.10}
   price-max: ${ITEM_PRICE_MAX:5000.00}

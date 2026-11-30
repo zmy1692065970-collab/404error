@@ -10,12 +10,19 @@ import com.campus.trade.repo.ItemRepository;
 import com.campus.trade.repo.OrderRepository;
 import com.campus.trade.repo.ReportRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 
 /** 按当前状态补采通知，使用与实时采集一致的流转编号与去重键。 */
 @Component
@@ -30,6 +37,8 @@ public class StateChangeScannerJob
     private final OutboxWriter writer;
     private final TransitionNotices transitions;
     private final ScheduledTaskGuard guard;
+    private final JdbcTemplate db;
+    private final TransactionTemplate transaction;
 
     /** 单次扫描的业务对象上限：每个状态最多处理 N 条，避免一次任务长时间占用 */
     @Value("${campus.notify.scan-limit:300}")
@@ -48,8 +57,11 @@ public class StateChangeScannerJob
             List.of(ReportStatus.PENDING, ReportStatus.DISMISSED, ReportStatus.SANCTIONED, ReportStatus.EFFECTIVE);
 
     public StateChangeScannerJob(ItemRepository items, OrderRepository orders, ReportRepository reports,
-                                 OutboxWriter writer, ScheduledTaskGuard guard, TransitionNotices transitions)
+                                 OutboxWriter writer, ScheduledTaskGuard guard, TransitionNotices transitions,
+                                 JdbcTemplate db, TransactionTemplate transaction)
     {
+        this.db = db;
+        this.transaction = transaction;
         this.transitions = transitions;
         this.items = items;
         this.orders = orders;
@@ -80,42 +92,53 @@ public class StateChangeScannerJob
      */
     public ScanReport scanOnce()
     {
-        // 按“状态”而不是“创建时间”取候选：状态变化与创建时间无关，
-        // 若只扫最近创建的对象，一周年才改状态的订单会被漏掉（本分支曾因此漏采过一次，见验收记录）。
-        // 每个状态各取最多 scanLimit 条，且都用状态索引过滤，不做全表扫描。
         int scannedItems = 0;
         int scannedOrders = 0;
         int scannedReports = 0;
         int created = 0;
-        for (ItemStatus status : SCANNED_ITEM_STATUSES)
-        {
-            List<Item> rows = items.findByStatusOrderByCreatedAtDesc(status);
-            if (rows.size() > scanLimit)
-                rows = rows.subList(0, scanLimit);
-            scannedItems += rows.size();
-            for (Item item : rows)
-                created += writeAll(transitions.item(item, item.getStatus()));
+        for (ItemStatus status : SCANNED_ITEM_STATUSES) {
+            Batch batch = scanPage("ITEM", status,
+                    (id, limit) -> items.findByStatusAndIdGreaterThanOrderById(status, id, limit),
+                    Item::getId, item -> writeAll(transitions.item(item, status)));
+            scannedItems += batch.scanned();
+            created += batch.created();
         }
-        for (OrderStatus status : SCANNED_ORDER_STATUSES)
-        {
-            // 用“按状态”查询：状态变化与创建时间无关，按最近创建时间取窗口会漏掉老对象。
-            List<OrderTicket> rows = orders.findByStatusOrderByCreatedAtDesc(status);
-            if (rows.size() > scanLimit)
-                rows = rows.subList(0, scanLimit);
-            scannedOrders += rows.size();
-            for (OrderTicket order : rows)
-                created += scanOrder(order);
+        for (OrderStatus status : SCANNED_ORDER_STATUSES) {
+            Batch batch = scanPage("ORDER", status,
+                    (id, limit) -> orders.findByStatusAndIdGreaterThanOrderById(status, id, limit),
+                    OrderTicket::getId, this::scanOrder);
+            scannedOrders += batch.scanned();
+            created += batch.created();
         }
-        for (ReportStatus status : SCANNED_REPORT_STATUSES)
-        {
-            List<ReportTicket> rows = reports.findByStatusOrderByCreatedAtDesc(status);
-            if (rows.size() > scanLimit)
-                rows = rows.subList(0, scanLimit);
-            scannedReports += rows.size();
-            for (ReportTicket report : rows)
-                created += writeAll(transitions.report(report, report.getStatus()));
+        for (ReportStatus status : SCANNED_REPORT_STATUSES) {
+            Batch batch = scanPage("REPORT", status,
+                    (id, limit) -> reports.findByStatusAndIdGreaterThanOrderById(status, id, limit),
+                    ReportTicket::getId, report -> writeAll(transitions.report(report, status)));
+            scannedReports += batch.scanned();
+            created += batch.created();
         }
         return new ScanReport(scannedItems, scannedOrders, scannedReports, created);
+    }
+
+    private record Batch(int scanned, int created) {}
+
+    /** 每个状态独立循环；分页事件和游标一起提交，同一状态的并发补扫串行处理。 */
+    private <T> Batch scanPage(String type, Enum<?> status, BiFunction<String, Pageable, List<T>> fetch,
+                               Function<T, String> id, ToIntFunction<T> emit) {
+        if (scanLimit <= 0) return new Batch(0, 0);
+        return transaction.execute(tx -> {
+            String key = type + "/" + status.name();
+            db.update("insert into notification_scan_cursor (scan_key, last_id) values (?, '') on conflict do nothing", key);
+            String after = db.queryForObject("select last_id from notification_scan_cursor where scan_key = ? for update",
+                    String.class, key);
+            List<T> rows = fetch.apply(after, PageRequest.of(0, scanLimit));
+            int created = rows.stream().mapToInt(emit).sum();
+            String next = rows.size() == scanLimit ? id.apply(rows.get(rows.size() - 1)) : "";
+            if (!next.equals(after)) {
+                db.update("update notification_scan_cursor set last_id = ? where scan_key = ?", next, key);
+            }
+            return new Batch(rows.size(), created);
+        });
     }
 
     private int writeAll(List<NotificationDraft> drafts) {
@@ -145,7 +168,7 @@ public class StateChangeScannerJob
 
     private int write(NotificationDraft draft)
     {
-        return writer.write(draft) ? 1 : 0;
+        return writer.writeInTransaction(draft) ? 1 : 0;
     }
 
     private String itemTitle(String itemId)

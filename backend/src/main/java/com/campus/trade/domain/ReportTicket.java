@@ -57,7 +57,11 @@ public class ReportTicket {
     @Column(length = 1000)
     private String resolutionReason;
 
-    /** 证据不足时要求补充的截止时间；逾期按 ST-28 驳回。 */
+    /** 无截止时间也可处于等待补证中。最近一次补证理由独立保留。 */
+    @Column(nullable = false)
+    private boolean evidenceRequested;
+
+    /** 本次补证的截止时间，仅在配置期限时设置。 */
     private LocalDateTime evidenceDeadline;
 
     /** 最近一次补证要求，供举报人补交时对照。 */

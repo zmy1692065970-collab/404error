@@ -422,7 +422,7 @@ onMounted(loadQueue)
           <el-table-column label="状态" width="120">
             <template #default="{ row }">
               <el-tag :type="statusTag(row.status)" effect="plain">
-                {{ row.status === 'PENDING' && row.evidenceDeadline ? '待补充证据' : statusNames[row.status] || row.status }}
+                {{ row.status === 'PENDING' && row.evidenceRequested ? '待补充证据' : statusNames[row.status] || row.status }}
               </el-tag>
             </template>
           </el-table-column>
@@ -432,7 +432,7 @@ onMounted(loadQueue)
           <el-table-column label="操作" width="320">
             <template #default="{ row }">
               <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              <el-button v-if="row.status === 'PENDING' && !row.evidenceDeadline" link type="primary" @click="claim(row)">领取</el-button>
+              <el-button v-if="row.status === 'PENDING' && !row.evidenceDeadline" link type="primary" @click="claim(row)">{{ row.evidenceRequested ? '继续核实' : '领取' }}</el-button>
               <template v-if="row.status === 'VERIFYING'">
                 <el-button
                   v-if="isAuditor && row.claimedBy === user.id"

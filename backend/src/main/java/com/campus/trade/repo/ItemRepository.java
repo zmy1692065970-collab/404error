@@ -4,6 +4,7 @@ import com.campus.trade.domain.*;
 
 import jakarta.persistence.LockModeType;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 
@@ -18,6 +19,8 @@ public interface ItemRepository extends JpaRepository<Item, String>, JpaSpecific
     List<Item> findBySellerIdOrderByCreatedAtDesc(String sellerId);
 
     List<Item> findByStatusOrderByCreatedAtDesc(ItemStatus status);
+
+    List<Item> findByStatusAndIdGreaterThanOrderById(ItemStatus status, String lastId, Pageable limit);
 
 
     @Modifying(clearAutomatically = true)

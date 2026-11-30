@@ -4,12 +4,13 @@ import com.campus.trade.domain.*;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 
 public interface ReportRepository
         extends JpaRepository<ReportTicket, String>, JpaSpecificationExecutor<ReportTicket> {
-    List<ReportTicket> findByStatusOrderByCreatedAtDesc(ReportStatus status);
+    List<ReportTicket> findByStatusAndIdGreaterThanOrderById(ReportStatus status, String lastId, Pageable limit);
 
     List<ReportTicket> findByReporterIdOrderByCreatedAtDesc(String reporterId);
 
@@ -20,8 +21,9 @@ public interface ReportRepository
     long countByStatus(ReportStatus status);
 
     /** ST-28：证据不足且超过补充期限的举报。 */
-    List<ReportTicket> findByStatusAndEvidenceDeadlineBefore(
-            ReportStatus status, LocalDateTime cutoff);
+    @Query("select r.id from ReportTicket r where r.status = :status and r.evidenceRequested = true "
+            + "and r.evidenceDeadline < :cutoff order by r.id")
+    List<String> findExpiredEvidenceIds(@Param("status") ReportStatus status, @Param("cutoff") LocalDateTime cutoff);
 
     /** ST-34：7 日申诉期届满且无人申诉的处置单。 */
     List<ReportTicket> findByStatusAndResolvedAtBefore(

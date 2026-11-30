@@ -32,7 +32,8 @@ public class NotificationController {
         return ApiResponse.ok(
                 db.query(
                         """
-                        SELECT n.*, i.title, CASE WHEN r.status = 'PENDING' AND r.evidence_deadline >= ?
+                        SELECT n.*, i.title, CASE WHEN r.status = 'PENDING' AND r.evidence_requested
+                            AND (r.evidence_deadline IS NULL OR r.evidence_deadline >= ?)
                             AND (n.state = 'EVIDENCE_REQUIRED' OR (n.state = 'PENDING' AND n.reason LIKE '请在 %日内补充证据%')) THEN true ELSE false END AS can_supplement
                         FROM s1_notification n
                         LEFT JOIN report_ticket r ON n.entity_type = 'REPORT' AND n.entity_id = r.id

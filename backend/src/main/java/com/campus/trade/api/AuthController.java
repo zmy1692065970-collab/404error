@@ -24,7 +24,10 @@ public class AuthController {
 
     record Ticket(@NotBlank @Size(max = 4096) String ticket) {}
 
-    record Fallback(@NotBlank @Email @Size(max = 180) String email) {}
+    record Mailbox(@NotBlank @Email @Size(max = 180) String email) {}
+
+    record Fallback(@NotBlank @Email @Size(max = 180) String email,
+                    @NotBlank @Pattern(regexp = "[0-9]{6}") String code) {}
 
     record Decision(@NotNull Boolean approved) {}
 
@@ -69,10 +72,15 @@ public class AuthController {
         return ApiResponse.ok(result);
     }
 
+    @PostMapping("/applications/{id}/fallback/code")
+    public ApiResponse<?> sendCode(Authentication a, @PathVariable String id, @Valid @RequestBody Mailbox m) {
+        return ApiResponse.ok(verification.sendCode(actor(a), id, m.email()));
+    }
+
     @PostMapping("/applications/{id}/fallback")
     public ApiResponse<?> fallback(
             Authentication a, @PathVariable String id, @Valid @RequestBody Fallback f) {
-        return ApiResponse.ok(verification.fallback(actor(a), id, f.email()));
+        return ApiResponse.ok(verification.fallback(actor(a), id, f.email(), f.code()));
     }
 
     @GetMapping("/applications/pending")

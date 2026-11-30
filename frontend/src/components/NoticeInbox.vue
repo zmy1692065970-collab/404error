@@ -13,6 +13,7 @@ const names = {
   VERIFIED: '认证通过',
   UNVERIFIED: '未认证',
   ACTIVE: '已认证',
+  EVIDENCE_EXPIRED: '补证到期，待人工核实',
   EVIDENCE_REQUIRED: '要求补充证据',
   PENDING: '待处理',
   VERIFYING: '审核中',
