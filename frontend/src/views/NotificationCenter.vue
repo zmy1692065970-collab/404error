@@ -6,14 +6,27 @@
  * 按 Q-15，接口失败时展示“加载失败 + 重试”，绝不本地伪造一条成功通知。
  * 管理端区域只在管理员访问通过（后端返回成功）时展示，前端隐藏只是体验措施，
  * 真正的权限边界在服务端（@PreAuthorize hasRole('ADMIN')）。
+ *
+ * 本文件只做「读得更清楚」的展示层改造：类型图标、未读高亮、相对时间、
+ * 空态与加载骨架。接口、字段与权限判定一律保持原样。
  */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Bell, ChatDotRound, Clock, Goods, Select, Tickets, User, Warning } from '@element-plus/icons-vue'
 import { notificationApi } from '../api/notifications'
 
-const emit = defineEmits(['open-order'])
-const refTypes = { ORDER: '订单', ITEM: '商品', REPORT: '举报', ACCOUNT: '账号' }
+const emit = defineEmits(['open-order', 'changed'])
 const props = defineProps({ admin: Boolean })
+
+// 类型只做视觉映射：图标 + 中文名 + 主题色，不参与任何业务判断。
+const typeMeta = {
+    ORDER: { icon: Tickets, label: '订单', tone: 'order' },
+    ITEM: { icon: Goods, label: '商品', tone: 'item' },
+    REPORT: { icon: Warning, label: '举报', tone: 'report' },
+    ACCOUNT: { icon: User, label: '账号', tone: 'account' },
+}
+const fallbackMeta = { icon: Bell, label: '业务记录', tone: 'default' }
+
 const loading = ref(false)
 const error = ref('')
 const items = ref([])
@@ -38,6 +51,13 @@ const taskStatusText = { RUNNING: '执行中', SUCCEEDED: '成功', FAILED: '失
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 const hasItems = computed(() => items.value.length > 0)
+// 概览里的「最近收到」只取当前页第一条，避免为了一个时间点再发一次请求。
+const latest = computed(() => items.value[0]?.createdAt || '')
+
+function pad(value)
+{
+    return String(value).padStart(2, '0')
+}
 
 function formatTime(value)
 {
@@ -46,8 +66,44 @@ function formatTime(value)
     const date = new Date(value)
     if (Number.isNaN(date.getTime()))
         return value
-    const pad = (n) => String(n).padStart(2, '0')
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** 相对时间：刚收到时看「几分钟前」比看完整日期更直观，hover 仍可看到绝对时间。 */
+function relativeTime(value)
+{
+    if (!value)
+        return ''
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime()))
+        return value
+    const diff = Date.now() - date.getTime()
+    const minute = 60000
+    const hour = minute * 60
+    const day = hour * 24
+    if (diff < 0)
+        return formatTime(value)
+    if (diff < minute)
+        return '刚刚'
+    if (diff < hour)
+        return `${Math.floor(diff / minute)} 分钟前`
+    if (diff < day)
+        return `${Math.floor(diff / hour)} 小时前`
+    if (diff < day * 2)
+        return `昨天 ${pad(date.getHours())}:${pad(date.getMinutes())}`
+    if (diff < day * 7)
+        return `${Math.floor(diff / day)} 天前`
+    return formatTime(value)
+}
+
+function metaOf(item)
+{
+    return typeMeta[item?.refType] || fallbackMeta
+}
+
+function typeLabel(item)
+{
+    return metaOf(item).label
 }
 
 /** 读取本人通知；失败只报错，不伪造数据 */
@@ -94,6 +150,8 @@ async function loadAdmin()
 
 async function changeFilter(onlyUnread)
 {
+    if (unreadOnly.value === onlyUnread && page.value === 1)
+        return
     unreadOnly.value = onlyUnread
     page.value = 1
     await loadMine()
@@ -116,6 +174,14 @@ async function readOne(item)
         await notificationApi.markRead(item.id)
         item.read = true
         unread.value = Math.max(0, unread.value - 1)
+        // 「只看未读」里读掉一条后应当从列表移除，否则会出现“未读列表里躺着已读”。
+        if (unreadOnly.value)
+        {
+            items.value = items.value.filter(row => row.id !== item.id)
+            total.value = Math.max(0, total.value - 1)
+        }
+        // 通知顶栏角标同步一次，红点不必等下一次轮询才消失。
+        emit('changed')
     }
     catch (e)
     {
@@ -123,7 +189,8 @@ async function readOne(item)
     }
 }
 
-async function openOrder(item) {
+async function openOrder(item)
+{
     await readOne(item)
     emit('open-order', item.refId)
 }
@@ -135,6 +202,7 @@ async function readAll()
         const result = await notificationApi.markAllRead()
         ElMessage.success(`已标记 ${result?.updated ?? 0} 条为已读`)
         await loadMine()
+        emit('changed')
     }
     catch (e)
     {
@@ -236,54 +304,117 @@ onMounted(async () =>
 
 <template>
     <section class="notify-page">
+        <!-- 概览条：不做大标题，避免和页面已有的「消息中心」标题重复 -->
+        <div class="notify-overview">
+            <div class="overview-cell" :class="{ highlight: unread > 0 }">
+                <span class="overview-num">{{ unread }}</span>
+                <span class="overview-label">未读通知</span>
+            </div>
+            <div class="overview-cell">
+                <span class="overview-num">{{ total }}</span>
+                <span class="overview-label">{{ unreadOnly ? '未读总数' : '通知总数' }}</span>
+            </div>
+            <div class="overview-cell wide">
+                <span class="overview-num small">{{ latest ? relativeTime(latest) : '—' }}</span>
+                <span class="overview-label">最近一条</span>
+            </div>
+            <p class="overview-hint">
+                <el-icon><ChatDotRound /></el-icon>
+                站内信是当前唯一开通的通知通道（外部推送未开通）
+            </p>
+        </div>
+
         <div class="notify-tabs">
-            <button :class="{ active: tab === 'mine' }" @click="tab = 'mine'">我的通知 <i>{{ unread }}</i></button>
-            <button v-if="isAdmin" :class="{ active: tab === 'queue' }" @click="tab = 'queue'; loadAdmin()">通知补发队列 <i>{{ stats ? stats.retrying + stats.dead : 0 }}</i></button>
-            <span class="notify-hint">站内信是唯一开通的通知通道（外部推送通道未开通）</span>
+            <button :class="{ active: tab === 'mine' }" @click="tab = 'mine'">
+                我的通知
+                <i>{{ unread }}</i>
+            </button>
+            <button v-if="isAdmin" :class="{ active: tab === 'queue' }" @click="tab = 'queue'; loadAdmin()">
+                通知补发队列
+                <i>{{ stats ? stats.retrying + stats.dead : 0 }}</i>
+            </button>
         </div>
 
         <template v-if="tab === 'mine'">
             <div class="notify-toolbar">
-                <div class="filter-group">
+                <div class="filter-group" role="group" aria-label="通知筛选">
                     <button :class="{ selected: !unreadOnly }" @click="changeFilter(false)">全部</button>
-                    <button :class="{ selected: unreadOnly }" @click="changeFilter(true)">未读</button>
+                    <button :class="{ selected: unreadOnly }" @click="changeFilter(true)">只看未读</button>
                 </div>
                 <div class="toolbar-right">
-                    <el-button size="small" :disabled="loading" @click="loadMine">刷新</el-button>
-                    <el-button size="small" type="primary" plain :disabled="!unread" @click="readAll">全部已读</el-button>
+                    <el-button size="small" :disabled="loading" @click="loadMine">
+                        <el-icon><Clock /></el-icon>
+                        刷新
+                    </el-button>
+                    <el-button size="small" type="primary" plain :disabled="!unread" @click="readAll">
+                        全部已读
+                    </el-button>
                 </div>
             </div>
 
-            <div v-if="loading" class="state-box">正在加载通知…</div>
+            <!-- 加载骨架：比一行“正在加载”更接近最终排版，减少跳动 -->
+            <div v-if="loading" class="notify-list" aria-busy="true" aria-label="正在加载通知">
+                <div v-for="n in 3" :key="n" class="notify-card skeleton">
+                    <span class="sk-avatar"></span>
+                    <span class="sk-body">
+                        <b></b>
+                        <i></i>
+                        <i class="short"></i>
+                    </span>
+                </div>
+            </div>
+
             <div v-else-if="error" class="state-box error">
+                <el-icon class="state-icon"><Warning /></el-icon>
                 <p>{{ error }}</p>
                 <el-button size="small" @click="loadMine">重试</el-button>
             </div>
-            <div v-else-if="!hasItems" class="state-box">
+
+            <div v-else-if="!hasItems" class="state-box empty">
+                <el-icon class="state-icon"><Bell /></el-icon>
                 <h3>{{ unreadOnly ? '没有未读通知' : '还没有收到通知' }}</h3>
-                <p>下单、审核结果、交付与收货进展都会在这里留一条记录。</p>
+                <p>{{ unreadOnly ? '所有通知都已读过，可以切回「全部」查看历史。' : '商品审核、订单进度、举报处置的结果都会在这里留一条记录。' }}</p>
+                <el-button v-if="unreadOnly" size="small" @click="changeFilter(false)">查看全部通知</el-button>
             </div>
+
             <ul v-else class="notify-list">
-                <li v-for="item in items" :key="item.id" class="notify-item" :class="{ unread: !item.read }" @click="readOne(item)">
-                    <span class="dot" :class="{ on: !item.read }"></span>
+                <li v-for="item in items" :key="item.id" class="notify-card"
+                    :class="[metaOf(item).tone, { unread: !item.read }]" @click="readOne(item)">
+                    <span class="notify-avatar">
+                        <el-icon><component :is="metaOf(item).icon" /></el-icon>
+                    </span>
+
                     <div class="notify-main">
                         <div class="notify-head">
                             <b>{{ item.title }}</b>
+                            <span v-if="!item.read" class="new-pill">未读</span>
                             <el-tag v-if="item.transitionCode" size="small" effect="plain">{{ item.transitionCode }}</el-tag>
                         </div>
-                        <p>{{ item.content }}</p>
-                        <small>{{ formatTime(item.createdAt) }} · {{ refTypes[item.refType] || '业务记录' }} {{ item.refId }}</small>
+                        <p class="notify-content">{{ item.content }}</p>
+                        <div class="notify-meta">
+                            <span class="meta-type">{{ typeLabel(item) }}</span>
+                            <span v-if="item.refId" class="meta-sep">·</span>
+                            <span v-if="item.refId" class="meta-id">编号 {{ item.refId }}</span>
+                            <span class="meta-sep">·</span>
+                            <time :title="formatTime(item.createdAt)">{{ relativeTime(item.createdAt) }}</time>
+                        </div>
                     </div>
-                    <el-button v-if="item.refType === 'ORDER' && item.refId" link type="primary"
-                               @click.stop="openOrder(item)">查看订单</el-button>
-                    <el-tag v-if="!item.read" type="warning" effect="plain" size="small">未读</el-tag>
-                    <el-tag v-else type="info" effect="plain" size="small">已读</el-tag>
+
+                    <div class="notify-actions">
+                        <el-button v-if="item.refType === 'ORDER' && item.refId" size="small" type="primary" plain
+                                   @click.stop="openOrder(item)">查看订单</el-button>
+                        <el-button v-if="!item.read" size="small" text @click.stop="readOne(item)">标为已读</el-button>
+                        <span v-else class="read-flag">
+                            <el-icon><Select /></el-icon>
+                            已读
+                        </span>
+                    </div>
                 </li>
             </ul>
 
             <div v-if="!loading && !error && total > pageSize" class="pager">
                 <el-button size="small" :disabled="page <= 1" @click="goPage(page - 1)">上一页</el-button>
-                <span>{{ page }} / {{ totalPages }}</span>
+                <span>第 {{ page }} / {{ totalPages }} 页 · 共 {{ total }} 条</span>
                 <el-button size="small" :disabled="page >= totalPages" @click="goPage(page + 1)">下一页</el-button>
             </div>
         </template>
@@ -362,6 +493,66 @@ onMounted(async () =>
     box-shadow: 0 12px 32px rgba(21, 61, 50, .08);
 }
 
+/* ---- 概览条 ---- */
+.notify-overview
+{
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    padding: 16px 20px;
+    margin-bottom: 18px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #f4f9f6 0%, #eef4f0 100%);
+    border: 1px solid #e6eee9;
+    flex-wrap: wrap;
+}
+
+.overview-cell
+{
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 76px;
+}
+
+.overview-num
+{
+    font-size: 24px;
+    font-weight: 700;
+    color: #153d32;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+
+.overview-num.small
+{
+    font-size: 16px;
+    font-weight: 600;
+    color: #33453e;
+}
+
+.overview-cell.highlight .overview-num
+{
+    color: #de6d3d;
+}
+
+.overview-label
+{
+    font-size: 12px;
+    color: #8a9a94;
+}
+
+.overview-hint
+{
+    margin: 0 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #8a9a94;
+}
+
+/* ---- 切换与工具栏 ---- */
 .notify-tabs
 {
     display: flex;
@@ -382,6 +573,12 @@ onMounted(async () =>
     padding: 8px 16px;
     cursor: pointer;
     font-size: 14px;
+    transition: background .2s, color .2s;
+}
+
+.notify-tabs button:hover
+{
+    background: #e9efeb;
 }
 
 .notify-tabs button.active
@@ -394,14 +591,17 @@ onMounted(async () =>
 {
     font-style: normal;
     margin-left: 6px;
-    opacity: .8;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, .18);
+    vertical-align: 1px;
 }
 
-.notify-hint
+.notify-tabs button:not(.active) i
 {
-    margin-left: auto;
-    font-size: 12px;
-    color: #8a9a94;
+    background: #e3ece7;
+    color: #2d6653;
 }
 
 .notify-toolbar
@@ -429,6 +629,12 @@ onMounted(async () =>
     padding: 6px 14px;
     font-size: 13px;
     cursor: pointer;
+    transition: all .2s;
+}
+
+.filter-group button:hover
+{
+    border-color: #b9cdc2;
 }
 
 .filter-group button.selected
@@ -445,6 +651,7 @@ onMounted(async () =>
     gap: 8px;
 }
 
+/* ---- 通知列表 ---- */
 .notify-list
 {
     list-style: none;
@@ -455,44 +662,63 @@ onMounted(async () =>
     gap: 10px;
 }
 
-.notify-item
+.notify-card
 {
+    position: relative;
     display: flex;
     align-items: flex-start;
-    gap: 12px;
-    padding: 14px 16px;
+    gap: 14px;
+    padding: 16px 18px;
     border: 1px solid #eef1ef;
-    border-radius: 12px;
+    border-radius: 14px;
     cursor: pointer;
-    transition: border-color .2s, box-shadow .2s;
+    background: #fff;
+    transition: border-color .2s, box-shadow .2s, transform .2s;
 }
 
-.notify-item:hover
+.notify-card:hover
 {
     border-color: #cfe0d8;
-    box-shadow: 0 6px 18px rgba(21, 61, 50, .06);
+    box-shadow: 0 10px 24px rgba(21, 61, 50, .07);
+    transform: translateY(-1px);
 }
 
-.notify-item.unread
+.notify-card.unread
 {
-    background: #fbfdfb;
-    border-color: #e2eee7;
+    background: #fbfdfc;
+    border-color: #dfece5;
 }
 
-.dot
+/* 未读左侧强调条，比整块变色更克制 */
+.notify-card.unread::before
 {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #d7e2dc;
-    margin-top: 7px;
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 14px;
+    bottom: 14px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: #de6d3d;
+}
+
+.notify-avatar
+{
     flex: 0 0 auto;
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    font-size: 18px;
+    background: #eef4f0;
+    color: #2d6653;
 }
 
-.dot.on
-{
-    background: #1f8a5f;
-}
+.notify-card.order .notify-avatar { background: #eaf1fb; color: #3a6ea8; }
+.notify-card.item .notify-avatar { background: #eef6ec; color: #3f7a4a; }
+.notify-card.report .notify-avatar { background: #fbeeea; color: #c2553a; }
+.notify-card.account .notify-avatar { background: #f3effa; color: #6a55a8; }
 
 .notify-main
 {
@@ -505,44 +731,175 @@ onMounted(async () =>
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-bottom: 4px;
+    margin-bottom: 5px;
+    flex-wrap: wrap;
 }
 
-.notify-main p
+.notify-head b
 {
-    margin: 0 0 6px;
+    font-size: 14px;
+    color: #22332d;
+    font-weight: 600;
+}
+
+.new-pill
+{
+    font-size: 11px;
+    line-height: 1;
+    padding: 4px 7px;
+    border-radius: 7px;
+    background: #fbe8e2;
+    color: #c2553a;
+    font-weight: 600;
+}
+
+.notify-content
+{
+    margin: 0 0 8px;
     color: #4b5f57;
-    line-height: 1.6;
+    line-height: 1.65;
     font-size: 13px;
+    overflow-wrap: anywhere;
 }
 
-.notify-main small
+.notify-meta
 {
-    color: #93a29c;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
     font-size: 12px;
+    color: #93a29c;
 }
 
+.meta-type
+{
+    color: #6d7f78;
+}
+
+.meta-sep
+{
+    color: #cfd8d3;
+}
+
+.meta-id
+{
+    font-variant-numeric: tabular-nums;
+}
+
+.notify-actions
+{
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    align-self: center;
+}
+
+.read-flag
+{
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 12px;
+    color: #a8b4af;
+}
+
+/* ---- 骨架 ---- */
+.notify-card.skeleton
+{
+    cursor: default;
+    align-items: center;
+}
+
+.notify-card.skeleton:hover
+{
+    transform: none;
+    box-shadow: none;
+    border-color: #eef1ef;
+}
+
+.sk-avatar
+{
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    background: #eff3f1;
+    flex: 0 0 auto;
+}
+
+.sk-body
+{
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1 1 auto;
+}
+
+.sk-body b,
+.sk-body i
+{
+    display: block;
+    height: 10px;
+    border-radius: 6px;
+    background: #eff3f1;
+    animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.sk-body b { width: 34%; height: 12px; }
+.sk-body i { width: 92%; }
+.sk-body i.short { width: 58%; }
+
+@keyframes skeleton-pulse
+{
+    0%, 100% { opacity: 1; }
+    50% { opacity: .5; }
+}
+
+/* ---- 空态 / 错误态 ---- */
 .state-box
 {
-    padding: 40px 20px;
+    padding: 46px 20px;
     text-align: center;
     color: #7d8f88;
     border: 1px dashed #e2e9e5;
-    border-radius: 12px;
+    border-radius: 14px;
+    background: #fcfdfc;
+}
+
+.state-icon
+{
+    font-size: 26px;
+    color: #b7c7c0;
+    margin-bottom: 8px;
 }
 
 .state-box h3
 {
     margin: 0 0 6px;
     color: #33453e;
+    font-size: 15px;
+}
+
+.state-box p
+{
+    margin: 0 0 12px;
+    font-size: 13px;
 }
 
 .state-box.error
 {
     border-color: #f2d4d4;
     color: #a24a4a;
+    background: #fdfafa;
 }
 
+.state-box.error .state-icon
+{
+    color: #d79a9a;
+}
+
+/* ---- 分页 ---- */
 .pager
 {
     display: flex;
@@ -552,8 +909,10 @@ onMounted(async () =>
     margin-top: 18px;
     font-size: 13px;
     color: #6d7f78;
+    font-variant-numeric: tabular-nums;
 }
 
+/* ---- 管理端 ---- */
 .stat-grid
 {
     display: grid;
@@ -614,5 +973,26 @@ onMounted(async () =>
     margin: 0 0 12px;
     font-size: 12px;
     color: #8a9a94;
+}
+
+/* 窄屏：操作按钮移到内容下方，避免挤成一列 */
+@media (max-width: 720px)
+{
+    .notify-card
+    {
+        flex-wrap: wrap;
+    }
+
+    .notify-actions
+    {
+        width: 100%;
+        justify-content: flex-end;
+        align-self: stretch;
+    }
+
+    .overview-hint
+    {
+        margin-left: 0;
+    }
 }
 </style>

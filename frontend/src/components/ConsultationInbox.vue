@@ -1,5 +1,14 @@
 <script setup>
+/*
+ * 商品咨询：两种渲染模式共用一份数据逻辑。
+ *
+ * 1) focused=false —— 消息中心的「商品咨询」标签页：左侧会话列表 + 右侧气泡对话（本次改版）。
+ * 2) focused=true  —— 订单协商弹窗里的紧凑聊天窗（沿用原协商面板结构与样式，勿改动其类名）。
+ *
+ * 两种模式共用 loadList / loadMessages / send；focused 模式每 3 秒轮询并自动滚动到底部。
+ */
 import { onMounted, onBeforeUnmount, nextTick, ref } from 'vue'
+import { ArrowRight, ChatDotRound, Warning } from '@element-plus/icons-vue'
 import { api, tokenKey } from '../api/client'
 
 const props = defineProps({ userId: { type: String, required: true }, initial: Object, focused: Boolean })
@@ -20,6 +29,23 @@ let mounted = true
 let messageRevision = 0
 let selectionRevision = 0
 const current = () => mounted && token === localStorage.getItem(tokenKey)
+
+/** 头像占位：取昵称首字，空值兜底。 */
+function initial(name) {
+  const text = String(name || '').trim()
+  return text ? text.slice(0, 1) : '?'
+}
+
+/** 是否是自己发的消息：决定气泡靠左还是靠右。 */
+function isMine(message) {
+  return message.senderId === props.userId
+}
+
+function formatTime(value) {
+  if (!value) return ''
+  const text = String(value)
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.replace('T', ' ').slice(0, 16) : text
+}
 
 function handleError(error, target) {
   target.value = error.message
@@ -48,6 +74,7 @@ async function loadMessages() {
   try {
     const rows = await api.request(path)
     if (current() && revision === messageRevision) {
+      // 协商弹窗：只有原本就停在底部、且确实来了新消息时才跟随滚动，避免打断用户回看。
       const list = historyList.value
       const atBottom = list && list.scrollHeight - list.scrollTop - list.clientHeight < 32
       const changed = messages.value.at(-1)?.id !== rows.at(-1)?.id
@@ -98,10 +125,13 @@ async function send() {
 
 let pollTimer
 onMounted(() => {
-  if (!props.focused) loadList()
-  else pollTimer = window.setInterval(() => {
-    if (!document.hidden && !loadingMessages.value) loadMessages()
-  }, 3000)
+  // 协商弹窗里没有会话列表，改为定时拉取消息；完整模式下用「刷新」按钮。
+  if (!props.focused)
+    loadList()
+  else
+    pollTimer = window.setInterval(() => {
+      if (!document.hidden && !loadingMessages.value) loadMessages()
+    }, 3000)
   if (active.value) loadMessages()
 })
 onBeforeUnmount(() => {
@@ -111,109 +141,436 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section :class="focused ? 'negotiation-inbox' : 'form-card consult-layout'">
-    <aside v-if="!focused">
-      <div class="split-title">
-        <h2>商品咨询</h2>
-        <el-button :loading="loadingList" @click="loadList">刷新列表</el-button>
-      </div>
-      <el-alert v-if="listError" :title="listError" type="error" :closable="false" />
-      <p v-else-if="!loadingList && !threads.length">暂无咨询。可从商品详情页联系卖家。</p>
-      <button
-        v-for="thread in threads"
-        :key="thread.id"
-        class="thread-row"
-        :aria-pressed="active?.id === thread.id"
-        @click="select(thread)"
-      >
-        <strong>{{ thread.itemTitle }}</strong>
-        <small>{{ thread.peerNickname }}</small>
-      </button>
-    </aside>
-    <section v-if="active" :class="focused ? 'negotiation-chat' : 'conversation'">
+  <!-- 模式一：订单协商弹窗内的紧凑聊天 -->
+  <section v-if="focused" class="negotiation-inbox">
+    <section v-if="active" class="negotiation-chat">
       <div class="split-title">
         <div>
-          <h3 v-if="!focused">{{ active.itemTitle }}</h3>
           <small>与 {{ active.peerNickname }} 的对话</small>
         </div>
-        <el-button v-if="!focused" :loading="loadingMessages" @click="loadMessages">刷新消息</el-button>
       </div>
       <el-alert v-if="messageError" :title="messageError" type="error" :closable="false" />
-      <p v-else-if="!messages.length && !loadingMessages && !focused">还没有消息，可以先问问商品情况。</p>
       <ol ref="historyList" class="chat-history" aria-live="polite">
-        <li v-if="focused && !messages.length" class="empty-chat">还没有消息，可以先说说你的想法。</li>
-        <li v-for="message in messages" :key="message.id" :class="{ 'own-bubble': focused && message.senderId === userId }">
-          <small
-            >{{ message.senderId === userId ? '我' : active.peerNickname }} ·
-            {{ message.createdAt?.replace('T', ' ').slice(0, 16) }}</small
-          >
+        <li v-if="!messages.length" class="empty-chat">还没有消息，可以先说说你的想法。</li>
+        <li v-for="message in messages" :key="message.id" :class="{ 'own-bubble': isMine(message) }">
+          <small>{{ isMine(message) ? '我' : active.peerNickname }} · {{ formatTime(message.createdAt) }}</small>
           <p>{{ message.content }}</p>
         </li>
       </ol>
       <form @submit.prevent="send">
-        <p v-if="!focused">请勿在未确认身份前进行转账。</p>
         <el-input
           v-model="draft"
           type="textarea"
           aria-label="咨询内容"
-          :placeholder="focused ? '输入协商消息…' : '输入咨询内容'"
+          placeholder="输入协商消息…"
           maxlength="1000"
           show-word-limit
-          :rows="focused ? 2 : 3"
+          :rows="2"
           :disabled="sending"
         />
         <el-alert v-if="sendError" :title="sendError" type="error" :closable="false" />
-        <el-button type="primary" native-type="submit" :loading="sending" :disabled="!draft.trim()"
-          >{{ focused ? '发送' : '发送消息' }}</el-button
-        >
+        <el-button type="primary" native-type="submit" :loading="sending" :disabled="!draft.trim()">发送</el-button>
       </form>
     </section>
-    <p v-else-if="threads.length">请选择一条咨询查看消息。</p>
+    <div v-else class="chat-state">正在加载协商会话…</div>
+  </section>
+
+  <!-- 模式二：消息中心的商品咨询页 -->
+  <section v-else class="consult-card">
+    <aside class="thread-panel">
+      <div class="panel-head">
+        <div>
+          <h2>商品咨询</h2>
+          <p>{{ threads.length }} 个会话</p>
+        </div>
+        <el-button size="small" :loading="loadingList" @click="loadList">刷新</el-button>
+      </div>
+
+      <el-alert v-if="listError" :title="listError" type="error" :closable="false" show-icon />
+
+      <div v-else-if="!threads.length && !loadingList" class="panel-empty">
+        <el-icon><ChatDotRound /></el-icon>
+        <h3>还没有咨询</h3>
+        <p>在商品详情页点「咨询卖家」即可开始对话。</p>
+      </div>
+
+      <ul v-else class="thread-list">
+        <li v-for="thread in threads" :key="thread.id">
+          <button
+            class="thread-row"
+            :class="{ active: active?.id === thread.id }"
+            :aria-pressed="active?.id === thread.id"
+            @click="select(thread)"
+          >
+            <span class="thread-avatar">{{ initial(thread.peerNickname) }}</span>
+            <span class="thread-info">
+              <strong>{{ thread.itemTitle }}</strong>
+              <small>{{ thread.peerNickname }}</small>
+            </span>
+            <el-icon class="thread-arrow"><ArrowRight /></el-icon>
+          </button>
+        </li>
+      </ul>
+    </aside>
+
+    <section v-if="active" class="conversation">
+      <header class="conv-head">
+        <div class="conv-title">
+          <h3>{{ active.itemTitle }}</h3>
+          <p>与 {{ active.peerNickname }} 的对话</p>
+        </div>
+        <el-button size="small" :loading="loadingMessages" @click="loadMessages">刷新</el-button>
+      </header>
+
+      <el-alert v-if="messageError" :title="messageError" type="error" :closable="false" show-icon />
+
+      <div v-else-if="loadingMessages && !messages.length" class="chat-state" aria-busy="true">
+        正在加载消息…
+      </div>
+      <div v-else-if="!messages.length" class="chat-state">
+        <el-icon><ChatDotRound /></el-icon>
+        <p>还没有消息，可以先问问商品情况。</p>
+      </div>
+      <ol v-else class="chat-history" aria-live="polite">
+        <li v-for="message in messages" :key="message.id" class="chat-item" :class="{ mine: isMine(message) }">
+          <span class="chat-avatar">{{ initial(isMine(message) ? '我' : active.peerNickname) }}</span>
+          <div class="chat-body">
+            <div class="chat-meta">
+              <span>{{ isMine(message) ? '我' : active.peerNickname }}</span>
+              <time>{{ formatTime(message.createdAt) }}</time>
+            </div>
+            <p class="bubble">{{ message.content }}</p>
+          </div>
+        </li>
+      </ol>
+
+      <form class="composer" @submit.prevent="send">
+        <p class="composer-hint">
+          <el-icon><Warning /></el-icon>
+          请勿在未确认身份前进行转账。
+        </p>
+        <el-input
+          v-model="draft"
+          type="textarea"
+          aria-label="咨询内容"
+          placeholder="输入咨询内容"
+          maxlength="1000"
+          show-word-limit
+          :rows="3"
+          :disabled="sending"
+        />
+        <el-alert v-if="sendError" :title="sendError" type="error" :closable="false" />
+        <div class="composer-actions">
+          <el-button type="primary" native-type="submit" :loading="sending" :disabled="!draft.trim()">
+            发送消息
+          </el-button>
+        </div>
+      </form>
+    </section>
+
+    <div v-else class="conversation placeholder">
+      <el-icon><ChatDotRound /></el-icon>
+      <h3>{{ threads.length ? '选择左侧的一条咨询' : '还没有进行中的咨询' }}</h3>
+      <p>{{ threads.length ? '点击后即可查看历史消息并继续对话。' : '从商品详情页点「咨询卖家」开始第一段对话。' }}</p>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.consult-layout {
+/* ===== 模式二：消息中心（改版样式） ===== */
+.consult-card {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
-  gap: 32px;
+  grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr);
+  gap: 18px;
+  align-items: start;
 }
-.thread-row {
-  display: grid;
-  gap: 4px;
-  width: 100%;
-  text-align: left;
-  padding: 12px;
-  border-bottom: 1px solid #deded7;
-  overflow-wrap: anywhere;
+
+.thread-panel,
+.conversation {
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(21, 61, 50, 0.08);
+  padding: 18px 20px 20px;
 }
-.thread-row[aria-pressed='true'] {
-  background: #eff5ec;
+
+.thread-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
-.chat-history {
-  padding: 0;
+
+.panel-head,
+.conv-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #eef1ef;
+}
+
+.panel-head h2,
+.conv-head h3 {
+  margin: 0 0 3px;
+  font-size: 15px;
+  color: #22332d;
+}
+
+.panel-head p,
+.conv-head p {
+  margin: 0;
+  font-size: 12px;
+  color: #8a9a94;
+}
+
+.thread-list {
   list-style: none;
-  max-height: 26rem;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 30rem;
   overflow: auto;
 }
-.chat-history li {
-  margin: 12px 0;
+
+.thread-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition: background 0.2s, border-color 0.2s;
+  overflow-wrap: anywhere;
 }
-.chat-history p {
-  margin: 4px 0;
+
+.thread-row:hover {
+  background: #f6f9f7;
+}
+
+.thread-row.active {
+  background: #eef5f0;
+  border-color: #d6e5dc;
+}
+
+.thread-avatar,
+.chat-avatar {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  background: #eef4f0;
+  color: #2d6653;
+}
+
+.thread-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.thread-info strong {
+  font-size: 13px;
+  color: #22332d;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thread-info small {
+  font-size: 12px;
+  color: #8a9a94;
+}
+
+.thread-arrow {
+  color: #c3cfc9;
+  font-size: 13px;
+}
+
+.panel-empty {
+  text-align: center;
+  padding: 34px 16px;
+  border: 1px dashed #e2e9e5;
+  border-radius: 14px;
+  background: #fcfdfc;
+  color: #7d8f88;
+}
+
+.panel-empty .el-icon {
+  font-size: 24px;
+  color: #b7c7c0;
+  margin-bottom: 6px;
+}
+
+.panel-empty h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  color: #33453e;
+}
+
+.panel-empty p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.conversation {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 26rem;
+}
+
+.conversation .chat-history {
+  list-style: none;
+  margin: 0;
+  padding: 4px 2px;
+  max-height: 26rem;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.chat-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.chat-item.mine {
+  flex-direction: row-reverse;
+}
+
+.chat-item.mine .chat-meta {
+  flex-direction: row-reverse;
+}
+
+.chat-item.mine .chat-body {
+  align-items: flex-end;
+}
+
+.chat-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 78%;
+}
+
+.chat-item.mine .chat-avatar {
+  background: #153d32;
+  color: #fff;
+}
+
+.chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #9aa8a2;
+}
+
+.bubble {
+  margin: 0;
+  padding: 9px 13px;
+  border-radius: 12px 12px 12px 4px;
+  background: #f2f6f3;
+  color: #33453e;
+  font-size: 13px;
+  line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.conversation form {
-  display: grid;
-  gap: 10px;
-  justify-items: start;
+
+.chat-item.mine .bubble {
+  background: #153d32;
+  color: #fff;
+  border-radius: 12px 12px 4px 12px;
 }
-@media (max-width: 720px) {
-  .consult-layout {
+
+.chat-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 12rem;
+  color: #8a9a94;
+  font-size: 13px;
+}
+
+.chat-state .el-icon {
+  font-size: 24px;
+  color: #b7c7c0;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid #eef1ef;
+  padding-top: 12px;
+}
+
+.composer-hint {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #b5712d;
+}
+
+.composer-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.conversation.placeholder {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #8a9a94;
+  border: 1px dashed #e2e9e5;
+  background: #fcfdfc;
+  box-shadow: none;
+}
+
+.conversation.placeholder .el-icon {
+  font-size: 30px;
+  color: #b7c7c0;
+}
+
+.conversation.placeholder h3 {
+  margin: 4px 0;
+  font-size: 15px;
+  color: #33453e;
+}
+
+.conversation.placeholder p {
+  margin: 0;
+  font-size: 12px;
+}
+
+@media (max-width: 860px) {
+  .consult-card {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== 模式一：订单协商弹窗内的紧凑聊天（沿用原有结构与样式） ===== */
 .negotiation-chat { display: flex; flex-direction: column; padding: 0 22px 14px; }
 .negotiation-chat .split-title { padding: 16px 0 7px; }
 .negotiation-chat .split-title small { font-size: 13px; font-weight: 600; color: var(--green); }

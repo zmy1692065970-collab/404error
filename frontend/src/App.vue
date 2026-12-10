@@ -18,6 +18,7 @@ import FooterHelp from './components/FooterHelp.vue'
 import MyGovernance from './components/MyGovernance.vue'
 import DisputeWorkbench from './components/DisputeWorkbench.vue'
 import GovernanceWorkbench from './components/GovernanceWorkbench.vue'
+import { useMessageBadge } from './composables/useMessageBadge'
 
 const router = useRouter()
 const route = useRoute()
@@ -55,6 +56,16 @@ const canAudit = computed(() => user.value?.role === 'AUDITOR')
 const canGovern = computed(() => ['ADMIN', 'AUDITOR'].includes(user.value?.role))
 const showReport = ref(false)
 const reportItem = ref(null)
+// 顶栏消息角标：未读数来自真实接口，进入消息中心后红点熄灭（详见 useMessageBadge）。
+const {
+  unread: messageUnread,
+  hasNew: hasNewMessage,
+  badgeText: messageBadgeText,
+  start: startMessageBadge,
+  stop: stopMessageBadge,
+  refresh: refreshMessageBadge,
+  markSeen: markMessagesSeen,
+} = useMessageBadge()
 // 「我的商品」里点编辑时带上商品 id，发布页据此预载该商品，可补图后再提交审核。
 const publishEditId = computed(() => route.name === 'publish' && typeof route.query.edit === 'string' ? route.query.edit : '')
 
@@ -288,6 +299,8 @@ async function activateRoute() {
   if (target === 'home' || target === 'detail') readMarketQuery(route.query)
   if (target === 'home') loadRemote(previous === 'detail')
   if (target === 'detail') loadDetail(route.params.id)
+  // 打开消息中心即视为「已查看」：顶栏红点熄灭；不会把未读批量改成已读。
+  if (target === 'messages') markMessagesSeen()
   if (previous !== target) window.scrollTo({ top: 0 })
 }
 
@@ -465,6 +478,7 @@ function clearSession() {
   if (!['home', 'detail'].includes(page.value)) page.value = 'home'
   localStorage.removeItem(tokenKey)
   user.value = null
+  stopMessageBadge()
   sessionRevision++
   orderSaving.value = false
   favoriteRevision++
@@ -524,6 +538,7 @@ async function submitAuth() {
     sessionRevision++
     localStorage.setItem(tokenKey, result.token)
     user.value = result.user
+    startMessageBadge(result.user.id)
     await loadFavorites()
     form.value.password = ''
     showAuth.value = false
@@ -755,6 +770,7 @@ onMounted(async () => {
       const restored = await api.me()
       if (restoreRevision === sessionRevision && localStorage.getItem(tokenKey) === savedToken) {
         user.value = restored
+        startMessageBadge(restored.id)
         await loadFavorites()
       }
     } catch (error) {
@@ -822,8 +838,15 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           </button>
         </nav>
         <div class="top-actions">
-          <button class="icon-button" title="消息" @click="navigate('messages')">
+          <button
+            class="icon-button"
+            :class="{ 'is-alerting': hasNewMessage }"
+            :title="hasNewMessage ? `有 ${messageUnread} 条新消息` : '消息'"
+            @click="navigate('messages')"
+          >
             <el-icon><Bell /></el-icon>
+            <!-- 有新消息时红点闪烁；进入消息中心看过之后自动消失 -->
+            <i v-if="hasNewMessage" class="unread-badge">{{ messageBadgeText }}</i>
           </button>
           <el-button v-if="!isLoggedIn" class="login-btn" @click="requireLogin">
             登录 / 注册
@@ -1081,11 +1104,15 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
       />
       <template v-else-if="page === 'messages' && user">
         <div class="order-tabs">
-          <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">通知中心</button>
+          <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">
+            通知中心
+            <i v-if="messageUnread">{{ messageUnread }}</i>
+          </button>
           <button :class="{ active: messageTab === 'records' }" @click="messageTab = 'records'">交易与审核记录</button>
           <button v-if="canReadTrades" :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
         </div>
-        <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'" @open-order="openNotifiedOrder" />
+        <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'"
+                            @open-order="openNotifiedOrder" @changed="refreshMessageBadge" />
         <NoticeInbox v-else-if="messageTab === 'records'" :key="user.id" @open-order="openNotifiedOrder"
                      @supplement="id => router.push({ name: 'profile', query: { supplement: id } })" />
         <ConsultationInbox v-else :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
