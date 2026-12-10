@@ -1,0 +1,33 @@
+# 本机演示用配置：只在不装 PostgreSQL / MinIO 的电脑上查看页面时激活。
+#
+# 用法：
+#   cd backend
+#   java -cp "<target\classes;target\test-classes;依赖>" com.campus.trade.CampusTradeApplication
+#        --spring.profiles.active=demo,local
+#   （命令见项目根的 scripts/local-demo.ps1，那个脚本会把类路径拼好）
+#
+# 说明：
+# * 数据库用 H2 的 PostgreSQL 兼容模式（与 JUnit 测试同一套模式），迁移脚本可共用；
+# * 需要 test 作用域才会带上 H2 驱动与 db/migration/h2 目录；
+# * 内存库，进程重启后数据清空，demo 配置会重新灌入演示账号与一件已上架商品；
+# * 这里所有密钥都是本地演示值，仅供本机调试，正式环境仍走 application.yml 的 PostgreSQL 分支。
+# * MinIO 没有本机服务：凭据是假的，上传图片会失败，但不影响浏览商品、下单和消息中心。
+spring:
+  datasource:
+    url: jdbc:h2:mem:campus_local;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    username: sa
+    # SecretEnvironmentCheck 要求数据库口令至少 32 个字符，这里只是本地内存库的口令。
+    password: local-demo-database-password-not-for-deploy
+app:
+  jwt-secret: local-demo-jwt-secret-0123456789abcdef0123456789
+  identity-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+  identity:
+    mode: simulated
+    fallback-enabled: true
+    email-domain: campus.example.edu
+minio:
+  endpoint: http://127.0.0.1:19000
+  public-endpoint: http://127.0.0.1:19000
+  access-key: local-demo-minio-access-key-placeholder
+  secret-key: local-demo-minio-secret-key-not-for-deploy
+  bucket: campus-trade
