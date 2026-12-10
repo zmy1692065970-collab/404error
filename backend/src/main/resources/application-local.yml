@@ -9,14 +9,15 @@
 # 说明：
 # * 数据库用 H2 的 PostgreSQL 兼容模式（与 JUnit 测试同一套模式），迁移脚本可共用；
 # * 需要 test 作用域才会带上 H2 驱动与 db/migration/h2 目录；
-# * 内存库，进程重启后数据清空，demo 配置会重新灌入演示账号与一件已上架商品；
+# * 文件型库：重启后数据保留，也方便迁移脚本从外部进程连进去写数据；
 # * 这里所有密钥都是本地演示值，仅供本机调试，正式环境仍走 application.yml 的 PostgreSQL 分支。
 # * MinIO 没有本机服务：凭据是假的，上传图片会失败，但不影响浏览商品、下单和消息中心。
 spring:
   datasource:
-    url: jdbc:h2:mem:campus_local;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    # AUTO_SERVER=TRUE：允许同机第二个 JVM 以客户端身份连接正被占用的库（迁移脚本要用）。
+    url: jdbc:h2:file:./data/local/campus_trade;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE
     username: sa
-    # SecretEnvironmentCheck 要求数据库口令至少 32 个字符，这里只是本地内存库的口令。
+    # SecretEnvironmentCheck 要求数据库口令至少 32 个字符，这里只是本地库的口令。
     password: local-demo-database-password-not-for-deploy
 app:
   jwt-secret: local-demo-jwt-secret-0123456789abcdef0123456789
