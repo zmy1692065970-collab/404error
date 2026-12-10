@@ -1478,6 +1478,30 @@ button {
 .orders-empty {
   padding: 60px 20px 72px;
 }
+.el-dialog.negotiation-dialog {
+  padding: 0;
+  overflow: auto;
+  max-height: calc(100dvh - 24px);
+  border-radius: 18px;
+  color: var(--ink);
+  box-shadow: 0 18px 64px #122e2533;
+  --el-color-primary: var(--green-2);
+}
+.negotiation-dialog .el-dialog__header { padding: 20px 52px 16px 22px; margin: 0; }
+.negotiation-heading, .negotiation-summary > div { display: flex; align-items: center; gap: 10px; }
+.negotiation-heading > .el-icon { color: var(--green); background: var(--mint); width: 34px; height: 34px; border-radius: 10px; font-size: 19px; }
+.negotiation-heading h2 { margin: 0; font-size: 20px; font-weight: 650; }
+.negotiation-dialog .el-dialog__headerbtn { top: 12px; right: 8px; }
+.negotiation-summary { margin: 0 22px; padding: 12px 14px; background: #f5f6f2; border-radius: 10px; }
+.negotiation-summary > div { justify-content: space-between; align-items: start; }
+.negotiation-summary strong { color: var(--ink); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.negotiation-status { flex: none; font-size: 12px; color: #7b501a; background: #f7ead0; border-radius: 5px; padding: 3px 7px; }
+.negotiation-summary p { margin: 6px 0 0; font-size: 13px; color: #48564e; line-height: 1.55; overflow-wrap: anywhere; max-height: 4.8em; overflow: auto; }
+.negotiation-summary p span { margin-right: 8px; color: #616e65; }
+.negotiation-loading { padding: 24px; }
+.negotiation-dialog .el-dialog__footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 18px 9px 22px; border-top: 1px solid var(--line); }
+.negotiation-dialog .el-dialog__footer small { color: #637067; text-align: left; }
+.negotiation-dialog .el-dialog__footer .el-button { color: var(--green); font-weight: 600; }
 .order-dialog {
   border-radius: 14px;
 }

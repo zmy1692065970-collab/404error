@@ -127,6 +127,67 @@ const orderLoading = ref(false)
 const buying = ref(false)
 const orderSaving = ref(false)
 const showOrderDetail = ref(false)
+const negotiationId = ref(null)
+const negotiation = computed(() => orders.value.find(row => row.id === negotiationId.value))
+const conversation = ref(null)
+const chatError = ref('')
+let seenNegotiations = new Set()
+
+function pendingNegotiation(order) {
+  return order.status === 'PENDING_HANDOVER' && !order.handover && order.terminationRequester
+}
+
+watch(orders, rows => {
+  const pending = rows.filter(pendingNegotiation)
+  const active = new Set(pending.map(row => row.id))
+  for (const id of seenNegotiations) if (!active.has(id)) seenNegotiations.delete(id)
+  if (negotiationId.value && !active.has(negotiationId.value)) negotiationId.value = null
+  if (negotiationId.value) return
+  const next = pending.find(row => !seenNegotiations.has(row.id))
+  if (next) {
+    seenNegotiations.add(next.id)
+    negotiationId.value = next.id
+  }
+})
+
+// Keep both participants informed even if one is still looking at the marketplace.
+watch(() => canReadTrades.value && user.value?.id, (actor, previous, onCleanup) => {
+  negotiationId.value = null
+  seenNegotiations.clear()
+  if (!actor) return
+  let active = true
+  let polling = false
+  async function poll() {
+    if (polling || document.hidden || orderSaving.value || orderLoading.value) return
+    polling = true
+    const revision = listRevision
+    try {
+      const rows = await api.listOrders()
+      if (active && revision === listRevision && !orderSaving.value) orders.value = rows.map(orderRow)
+    } catch (error) {
+      if (active && error.status === 401) reportError(error)
+    } finally { polling = false }
+  }
+  poll()
+  const timer = window.setInterval(poll, 5000)
+  onCleanup(() => { active = false; window.clearInterval(timer) })
+})
+
+async function loadConversation(id) {
+  const session = sessionRevision
+  chatError.value = ''
+  try {
+    const thread = await api.request('/orders/' + encodeURIComponent(id) + '/termination/chat', { method: 'POST' })
+    if (session === sessionRevision && negotiationId.value === id) conversation.value = thread
+  } catch (error) {
+    if (session === sessionRevision && negotiationId.value === id) chatError.value = error.message
+  }
+}
+watch(negotiationId, id => {
+  conversation.value = null
+  chatError.value = ''
+  if (id) loadConversation(id)
+})
 const auditRows = ref([])
 const auditLoading = ref(false)
 const form = ref({
@@ -507,6 +568,7 @@ function participantName(nickname, id) {
 function orderProgress(order) {
   const actions = order.allowedActions || []
   if (actions.includes('AGREE_TERMINATION')) return '等我回应终止申请'
+  if (actions.includes('WITHDRAW_TERMINATION')) return '等对方回应取消申请'
   if (actions.includes('ACCEPT')) return '等我接单'
   if (actions.includes('HANDOVER')) return '等我登记交付'
   if (actions.includes('COMPLETE')) return '等我确认收货'
@@ -1234,6 +1296,28 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
     </el-dialog>
 
     <OrderAppointment v-if="buying && selectedItem && user" :key="user.id + selectedItem.id" :item="selectedItem" :user-id="user.id" @close="buying = false" @created="orderCreated" @expired="reportError" />
+    <el-dialog :model-value="Boolean(negotiationId)" title="协商取消订单" class="negotiation-dialog"
+      width="min(520px, calc(100vw - 24px))" align-center append-to-body
+      @update:model-value="value => { if (!value) negotiationId = null }">
+      <template #header="{ titleId }">
+        <div class="negotiation-heading"><el-icon aria-hidden="true"><ChatDotRound /></el-icon>
+          <h2 :id="titleId">协商取消订单</h2>
+        </div>
+      </template>
+      <template v-if="negotiation">
+        <div class="negotiation-summary">
+          <div><strong>{{ negotiation.title }}</strong><span class="negotiation-status">交付已暂停</span></div>
+          <p><span>{{ negotiation.terminationRequester === user.id ? '你的取消原因' : '对方的取消原因' }}</span>{{ negotiation.terminationReason }}</p>
+        </div>
+        <ConsultationInbox v-if="conversation" :key="conversation.id" :user-id="user.id" :initial="conversation" focused @expired="reportError" />
+        <div v-else class="negotiation-loading">
+          <template v-if="chatError"><el-alert :title="chatError" type="error" /><el-button @click="loadConversation(negotiationId)">重试</el-button></template>
+          <span v-else>正在打开对话…</span>
+        </div>
+      </template>
+      <template #footer><small>{{ negotiation?.terminationRequester === user?.id ? '撤回申请后可继续交付' : '同意申请后将取消订单' }}</small>
+        <el-button text @click="openOwnOrder(negotiationId); negotiationId = null">处理订单 <el-icon><ArrowRight /></el-icon></el-button></template>
+    </el-dialog>
     <el-dialog v-model="showOrderDetail" width="min(560px, 94vw)" class="order-dialog" title="订单详情" :close-on-click-modal="!orderSaving" :close-on-press-escape="!orderSaving" :show-close="!orderSaving" @close="closeOrderDetail">
       <el-alert v-if="listError" :title="listError" type="error" :closable="false" />
       <div v-else-if="orderLoading || !selectedOrder" class="muted">{{ orderLoading ? '正在读取订单…' : '未找到该订单' }}</div>
@@ -1286,7 +1370,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
             <dd>{{ selectedOrder.paidOffline ? '卖家已登记收款' : '尚未登记收款' }}</dd>
           </div>
         </dl>
-        <OrderActions :key="selectedOrder.id" :order="selectedOrder" :user-id="user.id" @refresh="loadList('orders')" @busy="orderSaving = $event" @expired="reportError" />
+        <OrderActions :key="selectedOrder.id" :order="selectedOrder" :user-id="user.id" @negotiate="negotiationId = selectedOrder.id" @refresh="loadList('orders')" @busy="orderSaving = $event" @expired="reportError" />
       </div>
       <template #footer>
         <el-button :disabled="orderSaving" @click="closeOrderDetail">关闭</el-button>
