@@ -60,7 +60,8 @@ public class TransitionNotices {
                 Change change = latest(type, id, next);
                 String recipient = o.getBuyerId().equals(change.actor()) ? o.getSellerId() : o.getBuyerId();
                 return List.of(orderNotice(o, recipient, type + "_" + next, null,
-                        proposal ? "对方提出了协商终止申请，请查看订单" : "卖家已确认实物退回", Long.toString(change.id())));
+                        !proposal ? "卖家已确认实物退回" : "WITHDRAWN".equals(next)
+                                ? "对方已撤回取消申请" : "对方提出了协商终止申请，请查看订单", Long.toString(change.id())));
             }).orElse(List.of());
             case "ORDER" -> switch (next) {
                 case "PENDING_SELLER_CONFIRM" -> orders.findById(id).map(o -> List.of(

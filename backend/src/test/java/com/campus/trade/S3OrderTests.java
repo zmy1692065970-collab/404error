@@ -147,6 +147,60 @@ class S3OrderTests {
     }
 
     @Test
+    void pendingTerminationPausesDeliveryAndOnlyRequesterCanResumeIt() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer"), other = actor("Other");
+        String item = listed(seller), id = acceptedOrder(seller, buyer, item), path = "/" + id;
+        String photo = key();
+        db.update("INSERT INTO handover_evidence(id,order_id,object_key) VALUES (?,?,?)", photo, id, key());
+        var delivery = Map.of("actualDeliveryTime", LocalDateTime.now().toString(),
+                "deliveryPlace", "Library", "evidenceIds", List.of(photo));
+        success(request(buyer, POST, path + "/termination", null, Map.of("reason", "行程改变")));
+        assertEquals(409, request(seller, POST, path + "/deliveries", null, delivery).getStatusCode().value());
+        assertEquals(0, count("SELECT COUNT(*) FROM handover_record WHERE order_id=?", id));
+        var sellerActions = success(request(seller, GET, "", null, null)).get(0).required("allowedActions");
+        assertFalse(sellerActions.toString().contains("HANDOVER"));
+        assertTrue(sellerActions.toString().contains("AGREE_TERMINATION"));
+        var buyerActions = success(request(buyer, GET, "", null, null)).get(0).required("allowedActions");
+        assertTrue(buyerActions.toString().contains("WITHDRAW_TERMINATION"));
+        for (Actor actor : List.of(seller, other))
+            assertEquals(403, request(actor, POST, path + "/termination/withdraw", null, null).getStatusCode().value());
+        success(request(buyer, POST, path + "/termination/withdraw", null, null));
+        assertEquals(409, request(seller, POST, path + "/termination/agree", null, null).getStatusCode().value());
+        success(request(seller, POST, path + "/deliveries", null, delivery));
+    }
+
+    @Test
+    void pendingTerminationBlocksOfflinePaymentUntilWithdrawal() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer");
+        String id = acceptedOrder(seller, buyer, listed(seller)), path = "/" + id;
+        success(request(buyer, POST, path + "/termination", null, Map.of("reason", "暂缓交易")));
+        assertEquals(409, request(seller, POST, path + "/paid", null, null).getStatusCode().value());
+        JsonNode view = success(request(seller, GET, "", null, null)).get(0);
+        assertFalse(view.required("paidOffline").asBoolean());
+        assertFalse(view.required("allowedActions").toString().contains("MARK_PAID"));
+        assertEquals(0, count("SELECT COUNT(*) FROM state_transition_log WHERE entity_type='OFFLINE_PAYMENT' AND entity_id=?", id));
+
+        success(request(buyer, POST, path + "/termination/withdraw", null, null));
+        assertTrue(success(request(seller, GET, "", null, null)).get(0).required("allowedActions").toString().contains("MARK_PAID"));
+        for (int attempt = 0; attempt < 2; attempt++)
+            assertTrue(success(request(seller, POST, path + "/paid", null, null)).required("paidOffline").asBoolean());
+        assertEquals(1, count("SELECT COUNT(*) FROM state_transition_log WHERE entity_type='OFFLINE_PAYMENT' AND entity_id=?", id));
+    }
+
+    @Test
+    void onlyOrderPartiesCanOpenTheNegotiationConversation() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer"), other = actor("Other");
+        String path = "/" + acceptedOrder(seller, buyer, listed(seller));
+        String chat = path + "/termination/chat";
+        success(request(buyer, POST, path + "/termination", null, Map.of("reason", "时间冲突")));
+        JsonNode thread = success(request(seller, POST, chat, null, null));
+        assertEquals(thread.required("id"), success(request(buyer, POST, chat, null, null)).required("id"));
+        assertEquals(403, request(other, POST, chat, null, null).getStatusCode().value());
+        success(request(seller, POST, path + "/termination/agree", null, null));
+        assertEquals(409, request(buyer, POST, chat, null, null).getStatusCode().value());
+    }
+
+    @Test
     void returnRejectionOpensDisputeAndOnlyAdministratorCanFinishTrade() {
         Actor seller = actor("Seller"), buyer = actor("Buyer"), other = actor("Other");
         String item = listed(seller), id = acceptedOrder(seller,buyer,item), path = "/" + id;

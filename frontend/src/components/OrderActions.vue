@@ -4,9 +4,9 @@ import { api } from '../api/client'
 import { deliveryMethods } from '../data/tradeLabels'
 
 const props = defineProps({ order: Object, userId: String })
-const emit = defineEmits(['refresh', 'expired', 'busy'])
+const emit = defineEmits(['refresh', 'expired', 'busy', 'negotiate'])
 const paths = {
-  TERMINATE: 'termination', AGREE_TERMINATION: 'termination/agree',
+  TERMINATE: 'termination', AGREE_TERMINATION: 'termination/agree', WITHDRAW_TERMINATION: 'termination/withdraw',
   RETURN: 'returns', ACCEPT_RETURN: 'returns/accept', REFUSE_RETURN: 'returns/refuse',
   RECEIVE_RETURN: 'returns/receive',
   ACCEPT: 'seller-confirm',
@@ -18,7 +18,7 @@ const paths = {
   MARK_PAID: 'paid',
 }
 const names = {
-  TERMINATE: '申请协商终止', AGREE_TERMINATION: '同意终止交易',
+  TERMINATE: '申请协商终止', AGREE_TERMINATION: '同意终止交易', WITHDRAW_TERMINATION: '撤回取消申请',
   RETURN: '申请退货', ACCEPT_RETURN: '同意退货', REFUSE_RETURN: '拒绝退货并转交裁决',
   RECEIVE_RETURN: '确认实物已退回',
   ACCEPT: '确认接单',
@@ -180,6 +180,7 @@ async function viewEvidence() {
 <template>
   <section class="order-workflow">
     <p v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER'">协商终止申请 · {{ order.terminationReason }} · 等待对方同意</p>
+    <el-button v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER' && !order.handover" @click="emit('negotiate')">与对方沟通</el-button>
     <p v-if="order.manualReview || (order.itemFrozen && ['PENDING_SELLER_CONFIRM','PENDING_HANDOVER','RETURNING','DISPUTED'].includes(order.status))">订单等待人工处理。</p>
     <p v-if="order.awaitingPhysicalReturn">等待卖家确认收到退回的实物。</p>
     <template v-if="order.handover && ['RETURNING','DISPUTED','COMPLETED','CANCELLED'].includes(order.status)">
@@ -214,7 +215,7 @@ async function viewEvidence() {
     <p v-if="order.status === 'PENDING_SELLER_CONFIRM' && userId === order.buyerId">
       等待卖家确认预约。
     </p>
-    <p v-if="order.status === 'PENDING_HANDOVER' && !order.handover && userId === order.buyerId">
+    <p v-if="order.status === 'PENDING_HANDOVER' && !order.handover && !order.terminationRequester && userId === order.buyerId">
       卖家登记实际交付后，你可以确认收货。
     </p>
     <p v-if="order.status === 'PENDING_HANDOVER' && order.handover && userId === order.sellerId">
