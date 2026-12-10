@@ -130,18 +130,92 @@ button {
   position: relative;
   padding: 7px;
 }
+/* 顶栏消息角标：有未读时红点持续闪烁，点开消息中心看过之后消失 */
 .icon-button .unread-badge {
   position: absolute;
-  right: 0;
-  top: 0;
-  background: var(--orange);
+  top: -3px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #e04a3a;
   color: #fff;
   border: 2px solid #fff;
-  border-radius: 20px;
-  font-size: 9px;
+  font-size: 10px;
+  font-weight: 700;
   font-style: normal;
-  line-height: 15px;
-  min-width: 15px;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  /* 让扩散光晕能画到角标外面，同时不盖住数字 */
+  isolation: isolate;
+  animation: message-badge-blink 1.15s ease-in-out infinite;
+}
+.icon-button .unread-badge::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: rgba(224, 74, 58, 0.5);
+  z-index: -1;
+  animation: message-badge-halo 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+.icon-button.is-alerting {
+  color: #d8442f;
+}
+.icon-button.is-alerting .el-icon {
+  transform-origin: 50% 12%;
+  animation: message-bell-swing 2.6s ease-in-out infinite;
+}
+@keyframes message-badge-blink {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+}
+@keyframes message-badge-halo {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.8;
+  }
+  70%,
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+@keyframes message-bell-swing {
+  0%,
+  74%,
+  100% {
+    transform: rotate(0);
+  }
+  79% {
+    transform: rotate(-12deg);
+  }
+  84% {
+    transform: rotate(10deg);
+  }
+  89% {
+    transform: rotate(-7deg);
+  }
+  94% {
+    transform: rotate(4deg);
+  }
+}
+/* 尊重系统的「减少动态效果」设置 */
+@media (prefers-reduced-motion: reduce) {
+  .icon-button .unread-badge,
+  .icon-button .unread-badge::after,
+  .icon-button.is-alerting .el-icon {
+    animation: none;
+  }
 }
 .login-btn {
   border-radius: 9px;
