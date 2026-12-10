@@ -378,6 +378,34 @@ class GovernanceTests {
     }
 
     @Test
+    void auditorCanSuggestDismissalWithoutBasis() throws Exception {
+        Session seller = verifiedStudent("20269631");
+        Session reporter = verifiedStudent("20269632");
+        Item item = listedItem(seller.userId());
+        String reportId = createReport(reporter, item, "FRAUD");
+        Session auditor = auditor();
+
+        mvc.perform(
+                        post("/api/admin/reports/" + reportId + "/claim")
+                                .header("Authorization", auditor.header()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("VERIFYING"));
+
+        mvc.perform(
+                        post("/api/admin/reports/" + reportId + "/suggestion")
+                                .header("Authorization", auditor.header())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"outcome\":\"DISMISS\",\"reason\":\"现有证据不足以认定违规\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestion").value("DISMISS"))
+                .andExpect(jsonPath("$.data.suggestedBasis").doesNotExist())
+                .andExpect(jsonPath("$.data.suggestedType").doesNotExist());
+
+        assertEquals("VERIFYING", reportStatus(reportId));
+    }
+
+    @Test
     void banFreezesEverythingAndReversalRestoresItem() throws Exception {
         Session seller = verifiedStudent("20269621");
         Session reporter = verifiedStudent("20269622");

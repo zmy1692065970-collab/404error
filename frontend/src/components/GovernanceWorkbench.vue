@@ -303,12 +303,19 @@ async function submitDismiss() {
 }
 
 async function submitSuggest() {
-  if (!/^(BR|FR)-\d{2,3}$/.test(suggestForm.basisItems.trim()))
-    return ElMessage.warning('依据条目须填写规则编号，如 BR-13')
-  if (suggestForm.reason.trim().length < 5) return ElMessage.warning('请填写核实说明')
+  const reason = suggestForm.reason.trim()
+  if (reason.length < 5) return ElMessage.warning('请填写核实说明')
+  const payload = { outcome: suggestForm.outcome, reason }
+  if (suggestForm.outcome === 'SANCTION') {
+    const basis = suggestForm.basisItems.trim()
+    if (!/^(BR|FR)-\d{2,3}$/.test(basis))
+      return ElMessage.warning('依据条目须填写规则编号，如 BR-13')
+    payload.sanctionType = suggestForm.sanctionType
+    payload.basisItems = basis
+  }
   submitting.value = true
   try {
-    await api.suggestReport(currentRow.value.id, { ...suggestForm })
+    await api.suggestReport(currentRow.value.id, payload)
     ElMessage.success('核实建议已提交，等待管理员决定执行')
     suggestDialog.value = false
     await loadQueue()
