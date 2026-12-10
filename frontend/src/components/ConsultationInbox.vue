@@ -1,19 +1,22 @@
 <script setup>
 /*
- * 商品咨询（买卖双方的会话列表 + 对话窗口）。
+ * 商品咨询：两种渲染模式共用一份数据逻辑。
  *
- * 本次改造只动展示层：会话列表加头像与选中态、聊天气泡区分「我 / 对方」、
- * 空态与加载态、发送区排版。接口路径、刷新逻辑、过期令牌处理都保持原样。
+ * 1) focused=false —— 消息中心的「商品咨询」标签页：左侧会话列表 + 右侧气泡对话（本次改版）。
+ * 2) focused=true  —— 订单协商弹窗里的紧凑聊天窗（沿用原协商面板结构与样式，勿改动其类名）。
+ *
+ * 两种模式共用 loadList / loadMessages / send；focused 模式每 3 秒轮询并自动滚动到底部。
  */
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { onMounted, onBeforeUnmount, nextTick, ref } from 'vue'
 import { ArrowRight, ChatDotRound, Warning } from '@element-plus/icons-vue'
 import { api, tokenKey } from '../api/client'
 
-const props = defineProps({ userId: { type: String, required: true }, initial: Object })
+const props = defineProps({ userId: { type: String, required: true }, initial: Object, focused: Boolean })
 const emit = defineEmits(['expired'])
 const threads = ref([])
 const active = ref(props.initial || null)
 const messages = ref([])
+const historyList = ref(null)
 const draft = ref('')
 const listError = ref('')
 const messageError = ref('')
@@ -70,7 +73,17 @@ async function loadMessages() {
   messageError.value = ''
   try {
     const rows = await api.request(path)
-    if (current() && revision === messageRevision) messages.value = rows
+    if (current() && revision === messageRevision) {
+      // 协商弹窗：只有原本就停在底部、且确实来了新消息时才跟随滚动，避免打断用户回看。
+      const list = historyList.value
+      const atBottom = list && list.scrollHeight - list.scrollTop - list.clientHeight < 32
+      const changed = messages.value.at(-1)?.id !== rows.at(-1)?.id
+      messages.value = rows
+      if (props.focused && changed && atBottom) {
+        await nextTick()
+        list.scrollTop = list.scrollHeight
+      }
+    }
   } catch (error) {
     if (current() && revision === messageRevision) handleError(error, messageError)
   } finally {
@@ -110,18 +123,60 @@ async function send() {
   }
 }
 
+let pollTimer
 onMounted(() => {
-  loadList()
+  // 协商弹窗里没有会话列表，改为定时拉取消息；完整模式下用「刷新」按钮。
+  if (!props.focused)
+    loadList()
+  else
+    pollTimer = window.setInterval(() => {
+      if (!document.hidden && !loadingMessages.value) loadMessages()
+    }, 3000)
   if (active.value) loadMessages()
 })
 onBeforeUnmount(() => {
+  window.clearInterval(pollTimer)
   mounted = false
 })
 </script>
 
 <template>
-  <section class="consult-card">
-    <!-- 左侧：会话列表 -->
+  <!-- 模式一：订单协商弹窗内的紧凑聊天 -->
+  <section v-if="focused" class="negotiation-inbox">
+    <section v-if="active" class="negotiation-chat">
+      <div class="split-title">
+        <div>
+          <small>与 {{ active.peerNickname }} 的对话</small>
+        </div>
+      </div>
+      <el-alert v-if="messageError" :title="messageError" type="error" :closable="false" />
+      <ol ref="historyList" class="chat-history" aria-live="polite">
+        <li v-if="!messages.length" class="empty-chat">还没有消息，可以先说说你的想法。</li>
+        <li v-for="message in messages" :key="message.id" :class="{ 'own-bubble': isMine(message) }">
+          <small>{{ isMine(message) ? '我' : active.peerNickname }} · {{ formatTime(message.createdAt) }}</small>
+          <p>{{ message.content }}</p>
+        </li>
+      </ol>
+      <form @submit.prevent="send">
+        <el-input
+          v-model="draft"
+          type="textarea"
+          aria-label="咨询内容"
+          placeholder="输入协商消息…"
+          maxlength="1000"
+          show-word-limit
+          :rows="2"
+          :disabled="sending"
+        />
+        <el-alert v-if="sendError" :title="sendError" type="error" :closable="false" />
+        <el-button type="primary" native-type="submit" :loading="sending" :disabled="!draft.trim()">发送</el-button>
+      </form>
+    </section>
+    <div v-else class="chat-state">正在加载协商会话…</div>
+  </section>
+
+  <!-- 模式二：消息中心的商品咨询页 -->
+  <section v-else class="consult-card">
     <aside class="thread-panel">
       <div class="panel-head">
         <div>
@@ -158,7 +213,6 @@ onBeforeUnmount(() => {
       </ul>
     </aside>
 
-    <!-- 右侧：对话窗口 -->
     <section v-if="active" class="conversation">
       <header class="conv-head">
         <div class="conv-title">
@@ -214,7 +268,6 @@ onBeforeUnmount(() => {
       </form>
     </section>
 
-    <!-- 右侧占位：还没选中会话 -->
     <div v-else class="conversation placeholder">
       <el-icon><ChatDotRound /></el-icon>
       <h3>{{ threads.length ? '选择左侧的一条咨询' : '还没有进行中的咨询' }}</h3>
@@ -224,6 +277,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* ===== 模式二：消息中心（改版样式） ===== */
 .consult-card {
   display: grid;
   grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr);
@@ -269,7 +323,6 @@ onBeforeUnmount(() => {
   color: #8a9a94;
 }
 
-/* 会话列表 */
 .thread-list {
   list-style: none;
   margin: 0;
@@ -371,7 +424,6 @@ onBeforeUnmount(() => {
   line-height: 1.6;
 }
 
-/* 对话区 */
 .conversation {
   display: flex;
   flex-direction: column;
@@ -379,7 +431,7 @@ onBeforeUnmount(() => {
   min-height: 26rem;
 }
 
-.chat-history {
+.conversation .chat-history {
   list-style: none;
   margin: 0;
   padding: 4px 2px;
@@ -396,7 +448,6 @@ onBeforeUnmount(() => {
   align-items: flex-start;
 }
 
-/* 自己发的消息靠右：头像与气泡顺序反转 */
 .chat-item.mine {
   flex-direction: row-reverse;
 }
@@ -465,7 +516,6 @@ onBeforeUnmount(() => {
   color: #b7c7c0;
 }
 
-/* 发送区 */
 .composer {
   display: flex;
   flex-direction: column;
@@ -488,7 +538,6 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
 }
 
-/* 右侧占位 */
 .conversation.placeholder {
   align-items: center;
   justify-content: center;
@@ -519,5 +568,26 @@ onBeforeUnmount(() => {
   .consult-card {
     grid-template-columns: 1fr;
   }
+}
+
+/* ===== 模式一：订单协商弹窗内的紧凑聊天（沿用原有结构与样式） ===== */
+.negotiation-chat { display: flex; flex-direction: column; padding: 0 22px 14px; }
+.negotiation-chat .split-title { padding: 16px 0 7px; }
+.negotiation-chat .split-title small { font-size: 13px; font-weight: 600; color: var(--green); }
+.negotiation-chat .chat-history { display: flex; flex-direction: column; gap: 12px; height: clamp(110px, 26dvh, 232px); margin: 0 0 12px; padding: 6px 3px; scrollbar-width: thin; }
+.negotiation-chat .chat-history li { align-self: flex-start; max-width: 84%; margin: 0; }
+.negotiation-chat .chat-history .own-bubble { align-self: flex-end; text-align: right; }
+.negotiation-chat .chat-history small { font-size: 11px; line-height: 1.5; color: #68776f; }
+.negotiation-chat .chat-history p { width: fit-content; margin: 3px 0 0; padding: 8px 12px; border-radius: 2px 12px 12px; background: #f1f3ef; color: var(--ink); text-align: left; font-size: 14px; line-height: 1.55; }
+.negotiation-chat .own-bubble p { margin-left: auto; background: #e2eee6; border-radius: 12px 2px 12px 12px; }
+.negotiation-chat .chat-history .empty-chat { align-self: center; margin: auto; font-size: 13px; color: #657269; }
+.negotiation-chat form { padding: 9px; border: 1px solid #cbd6ce; border-radius: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.negotiation-chat form:focus-within { border-color: var(--green-2); }
+.negotiation-chat form :deep(.el-textarea__inner) { padding: 2px 4px 15px; box-shadow: none; resize: none; }
+.negotiation-chat form :deep(.el-input__count) { bottom: 0; font-size: 10px; }
+.negotiation-chat form .el-alert { grid-column: 1 / -1; }
+.negotiation-chat form .el-button { grid-column: 2; border-radius: 8px; --el-button-bg-color: var(--green); --el-button-border-color: var(--green); --el-button-hover-bg-color: var(--green-2); --el-button-disabled-bg-color: #e5ebe6; --el-button-disabled-border-color: #e5ebe6; --el-button-disabled-text-color: #66746b; }
+@media (max-width: 480px) {
+  .negotiation-chat { padding-inline: 15px; }
 }
 </style>

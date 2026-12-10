@@ -142,7 +142,7 @@ public class OrderService {
             case PENDING_SELLER_CONFIRM ->
                     result.addAll(seller ? List.of("ACCEPT", "REJECT") : List.of("CANCEL"));
             case PENDING_HANDOVER -> {
-                if (seller && order.getHandover() == null) result.add("HANDOVER");
+                if (seller && order.getHandover() == null && order.getTerminationRequester() == null) result.add("HANDOVER");
                 if (!seller && order.getHandover() != null) {
                     if (!order.isManualReview() && !order.isItemFrozen()) result.add("COMPLETE");
                     result.add("RETURN");
@@ -150,6 +150,7 @@ public class OrderService {
                 if (order.getTerminationRequester() == null) result.add("TERMINATE");
                 else if (!order.getTerminationRequester().equals(seller ? order.getSellerId() : order.getBuyerId()))
                     result.add("AGREE_TERMINATION");
+                else result.add("WITHDRAW_TERMINATION");
             }
             case RETURNING -> { if (seller) result.addAll(List.of("ACCEPT_RETURN", "REFUSE_RETURN")); }
             case CANCELLED -> { if (seller && order.isAwaitingPhysicalReturn()) result.add("RECEIVE_RETURN"); }
@@ -158,7 +159,7 @@ public class OrderService {
             }
             default -> {}
         }
-        if (seller && !order.isPaidOffline() && PAYMENT_RECORDABLE.contains(order.getStatus()))
+        if (seller && !order.isPaidOffline() && canRecordPayment(order))
             result.add("MARK_PAID");
         return result;
     }
@@ -259,6 +260,8 @@ public class OrderService {
         if (order.getStatus() != OrderStatus.PENDING_HANDOVER
                 || handovers.findByOrderId(id).isPresent())
             throw BusinessError.conflict("订单当前无法登记交付");
+        if (order.getTerminationRequester() != null)
+            throw BusinessError.conflict("正在协商取消订单，申请人撤回后才能登记交付");
         var method =
                 request.deliveryMethod() == null
                         ? order.getDeliveryMethod()
@@ -272,16 +275,25 @@ public class OrderService {
         return record;
     }
 
+    private boolean canRecordPayment(OrderTicket order) {
+        return PAYMENT_RECORDABLE.contains(order.getStatus())
+                && !(order.getStatus() == OrderStatus.PENDING_HANDOVER && order.getTerminationRequester() != null);
+    }
+
     @Transactional
     public OrderTicket markPaid(String user, String id) {
-        OrderTicket order = get(id);
+        OrderTicket order = locked(id);
         requireSeller(user, order);
-        if (orders.markPaid(id) == 1) {
-            history.record("OFFLINE_PAYMENT", id, null, "RECORDED", user, "卖家登记线下已收款");
-        } else if (!PAYMENT_RECORDABLE.contains(get(id).getStatus())) {
+        if (!canRecordPayment(order)) {
+            if (order.getStatus() == OrderStatus.PENDING_HANDOVER)
+                throw BusinessError.conflict("正在协商取消订单，暂时无法登记收款");
             throw BusinessError.rule("当前订单不能登记线下收款");
         }
-        return get(id);
+        if (!order.isPaidOffline()) {
+            order.setPaidOffline(true);
+            history.record("OFFLINE_PAYMENT", id, null, "RECORDED", user, "卖家登记线下已收款");
+        }
+        return order;
     }
 
     @Transactional
@@ -346,6 +358,19 @@ public class OrderService {
             order.setTerminationReason(reason);
             history.record("TERMINATION", id, null, "REQUESTED", actor, reason);
         }
+        return order;
+    }
+
+    @Transactional
+    public OrderTicket withdrawTermination(String actor, String id) {
+        OrderTicket order = locked(id);
+        requireParty(order, actor);
+        requireState(order, OrderStatus.PENDING_HANDOVER);
+        if (order.getTerminationRequester() == null) throw BusinessError.conflict("没有待撤回的取消申请");
+        if (!actor.equals(order.getTerminationRequester())) throw BusinessError.forbidden("仅申请人可以撤回");
+        order.setTerminationRequester(null);
+        order.setTerminationReason(null);
+        history.record("TERMINATION", id, "REQUESTED", "WITHDRAWN", actor, "申请人撤回取消申请");
         return order;
     }
 
