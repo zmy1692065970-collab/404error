@@ -1,6 +1,7 @@
 package com.campus.trade.api;
 
 import com.campus.trade.service.OrderService;
+import com.campus.trade.service.ConsultationService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -13,7 +14,12 @@ import org.springframework.web.bind.annotation.*;
 public class AfterSalesController {
     private final OrderService orders;
 
-    public AfterSalesController(OrderService orders) { this.orders = orders; }
+    private final ConsultationService consultations;
+
+    public AfterSalesController(OrderService orders, ConsultationService consultations) {
+        this.orders = orders;
+        this.consultations = consultations;
+    }
 
     public record Reason(@NotBlank @Size(max=255) String reason) {}
 
@@ -25,6 +31,16 @@ public class AfterSalesController {
     @PostMapping("/orders/{id}/termination/agree")
     public ApiResponse<?> agree(Authentication actor, @PathVariable String id) {
         return ApiResponse.ok(orders.termination(actor.getName(), id, null, true));
+    }
+
+    @PostMapping("/orders/{id}/termination/withdraw")
+    public ApiResponse<?> withdraw(Authentication actor, @PathVariable String id) {
+        return ApiResponse.ok(orders.withdrawTermination(actor.getName(), id));
+    }
+
+    @PostMapping("/orders/{id}/termination/chat")
+    public ApiResponse<?> chat(Authentication actor, @PathVariable String id) {
+        return ApiResponse.ok(consultations.openForTermination(actor.getName(), id));
     }
 
     @PostMapping("/orders/{id}/returns")

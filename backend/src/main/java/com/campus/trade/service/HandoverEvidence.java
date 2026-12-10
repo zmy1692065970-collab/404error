@@ -11,7 +11,7 @@ import java.util.*;
 @Service
 public class HandoverEvidence {
     public record Link(String id, String url) {}
-    private record Parties(String buyer, String seller, String status) {}
+    private record Parties(String buyer, String seller, String status, String terminationRequester) {}
     private final JdbcTemplate db;
     private final ItemMediaStore media;
 
@@ -21,9 +21,9 @@ public class HandoverEvidence {
     }
 
     private Parties order(String id, boolean lock) {
-        String sql = "SELECT buyer_id,seller_id,status FROM order_ticket WHERE id=?";
+        String sql = "SELECT buyer_id,seller_id,status,termination_requester FROM order_ticket WHERE id=?";
         return db.query(lock ? sql + " FOR UPDATE" : sql,
-                (r, n) -> new Parties(r.getString(1), r.getString(2), r.getString(3)), id)
+                (r, n) -> new Parties(r.getString(1), r.getString(2), r.getString(3), r.getString(4)), id)
                 .stream().findFirst().orElseThrow(() -> BusinessError.missing("订单不存在"));
     }
 
@@ -31,6 +31,7 @@ public class HandoverEvidence {
     public String upload(String orderId, String actor, MultipartFile file) {
         Parties parties = order(orderId, true);
         if (!actor.equals(parties.seller())) throw BusinessError.forbidden("仅卖家可上传交付凭证");
+        if (parties.terminationRequester() != null) throw BusinessError.conflict("正在协商取消订单，暂时无法上传交付凭证");
         if (!"PENDING_HANDOVER".equals(parties.status()) || Boolean.TRUE.equals(db.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM handover_record WHERE order_id=?)", Boolean.class, orderId))) {
             throw BusinessError.conflict("当前订单无法上传交付凭证");

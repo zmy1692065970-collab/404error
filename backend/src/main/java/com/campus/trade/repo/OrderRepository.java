@@ -61,12 +61,6 @@ where o.id = :id and o.status = PENDING_SELLER_CONFIRM
             boolean checkExpiry,
             LocalDateTime deadline);
 
-    @Modifying(clearAutomatically = true)
-    @Query(
-            "update OrderTicket o set o.paidOffline = true where o.id = :id and o.status in"
-                + " (PENDING_SELLER_CONFIRM, PENDING_HANDOVER, COMPLETED) and o.paidOffline = false")
-    int markPaid(String id);
-
     @Query(
             "select o.id from OrderTicket o where o.status = PENDING_SELLER_CONFIRM and o.createdAt"
                 + " <= :deadline order by o.id")

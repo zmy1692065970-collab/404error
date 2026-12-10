@@ -1,12 +1,13 @@
 <script setup>
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { onMounted, onBeforeUnmount, nextTick, ref } from 'vue'
 import { api, tokenKey } from '../api/client'
 
-const props = defineProps({ userId: { type: String, required: true }, initial: Object })
+const props = defineProps({ userId: { type: String, required: true }, initial: Object, focused: Boolean })
 const emit = defineEmits(['expired'])
 const threads = ref([])
 const active = ref(props.initial || null)
 const messages = ref([])
+const historyList = ref(null)
 const draft = ref('')
 const listError = ref('')
 const messageError = ref('')
@@ -46,7 +47,16 @@ async function loadMessages() {
   messageError.value = ''
   try {
     const rows = await api.request(path)
-    if (current() && revision === messageRevision) messages.value = rows
+    if (current() && revision === messageRevision) {
+      const list = historyList.value
+      const atBottom = list && list.scrollHeight - list.scrollTop - list.clientHeight < 32
+      const changed = messages.value.at(-1)?.id !== rows.at(-1)?.id
+      messages.value = rows
+      if (props.focused && changed && atBottom) {
+        await nextTick()
+        list.scrollTop = list.scrollHeight
+      }
+    }
   } catch (error) {
     if (current() && revision === messageRevision) handleError(error, messageError)
   } finally {
@@ -86,18 +96,23 @@ async function send() {
   }
 }
 
+let pollTimer
 onMounted(() => {
-  loadList()
+  if (!props.focused) loadList()
+  else pollTimer = window.setInterval(() => {
+    if (!document.hidden && !loadingMessages.value) loadMessages()
+  }, 3000)
   if (active.value) loadMessages()
 })
 onBeforeUnmount(() => {
+  window.clearInterval(pollTimer)
   mounted = false
 })
 </script>
 
 <template>
-  <section class="form-card consult-layout">
-    <aside>
+  <section :class="focused ? 'negotiation-inbox' : 'form-card consult-layout'">
+    <aside v-if="!focused">
       <div class="split-title">
         <h2>商品咨询</h2>
         <el-button :loading="loadingList" @click="loadList">刷新列表</el-button>
@@ -115,18 +130,19 @@ onBeforeUnmount(() => {
         <small>{{ thread.peerNickname }}</small>
       </button>
     </aside>
-    <section v-if="active" class="conversation">
+    <section v-if="active" :class="focused ? 'negotiation-chat' : 'conversation'">
       <div class="split-title">
         <div>
-          <h3>{{ active.itemTitle }}</h3>
+          <h3 v-if="!focused">{{ active.itemTitle }}</h3>
           <small>与 {{ active.peerNickname }} 的对话</small>
         </div>
-        <el-button :loading="loadingMessages" @click="loadMessages">刷新消息</el-button>
+        <el-button v-if="!focused" :loading="loadingMessages" @click="loadMessages">刷新消息</el-button>
       </div>
       <el-alert v-if="messageError" :title="messageError" type="error" :closable="false" />
-      <p v-else-if="!messages.length && !loadingMessages">还没有消息，可以先问问商品情况。</p>
-      <ol class="chat-history" aria-live="polite">
-        <li v-for="message in messages" :key="message.id">
+      <p v-else-if="!messages.length && !loadingMessages && !focused">还没有消息，可以先问问商品情况。</p>
+      <ol ref="historyList" class="chat-history" aria-live="polite">
+        <li v-if="focused && !messages.length" class="empty-chat">还没有消息，可以先说说你的想法。</li>
+        <li v-for="message in messages" :key="message.id" :class="{ 'own-bubble': focused && message.senderId === userId }">
           <small
             >{{ message.senderId === userId ? '我' : active.peerNickname }} ·
             {{ message.createdAt?.replace('T', ' ').slice(0, 16) }}</small
@@ -135,20 +151,20 @@ onBeforeUnmount(() => {
         </li>
       </ol>
       <form @submit.prevent="send">
-        <p>请勿在未确认身份前进行转账。</p>
+        <p v-if="!focused">请勿在未确认身份前进行转账。</p>
         <el-input
           v-model="draft"
           type="textarea"
           aria-label="咨询内容"
-          placeholder="输入咨询内容"
+          :placeholder="focused ? '输入协商消息…' : '输入咨询内容'"
           maxlength="1000"
           show-word-limit
-          :rows="3"
+          :rows="focused ? 2 : 3"
           :disabled="sending"
         />
         <el-alert v-if="sendError" :title="sendError" type="error" :closable="false" />
         <el-button type="primary" native-type="submit" :loading="sending" :disabled="!draft.trim()"
-          >发送消息</el-button
+          >{{ focused ? '发送' : '发送消息' }}</el-button
         >
       </form>
     </section>
@@ -197,5 +213,24 @@ onBeforeUnmount(() => {
   .consult-layout {
     grid-template-columns: 1fr;
   }
+}
+.negotiation-chat { display: flex; flex-direction: column; padding: 0 22px 14px; }
+.negotiation-chat .split-title { padding: 16px 0 7px; }
+.negotiation-chat .split-title small { font-size: 13px; font-weight: 600; color: var(--green); }
+.negotiation-chat .chat-history { display: flex; flex-direction: column; gap: 12px; height: clamp(110px, 26dvh, 232px); margin: 0 0 12px; padding: 6px 3px; scrollbar-width: thin; }
+.negotiation-chat .chat-history li { align-self: flex-start; max-width: 84%; margin: 0; }
+.negotiation-chat .chat-history .own-bubble { align-self: flex-end; text-align: right; }
+.negotiation-chat .chat-history small { font-size: 11px; line-height: 1.5; color: #68776f; }
+.negotiation-chat .chat-history p { width: fit-content; margin: 3px 0 0; padding: 8px 12px; border-radius: 2px 12px 12px; background: #f1f3ef; color: var(--ink); text-align: left; font-size: 14px; line-height: 1.55; }
+.negotiation-chat .own-bubble p { margin-left: auto; background: #e2eee6; border-radius: 12px 2px 12px 12px; }
+.negotiation-chat .chat-history .empty-chat { align-self: center; margin: auto; font-size: 13px; color: #657269; }
+.negotiation-chat form { padding: 9px; border: 1px solid #cbd6ce; border-radius: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.negotiation-chat form:focus-within { border-color: var(--green-2); }
+.negotiation-chat form :deep(.el-textarea__inner) { padding: 2px 4px 15px; box-shadow: none; resize: none; }
+.negotiation-chat form :deep(.el-input__count) { bottom: 0; font-size: 10px; }
+.negotiation-chat form .el-alert { grid-column: 1 / -1; }
+.negotiation-chat form .el-button { grid-column: 2; border-radius: 8px; --el-button-bg-color: var(--green); --el-button-border-color: var(--green); --el-button-hover-bg-color: var(--green-2); --el-button-disabled-bg-color: #e5ebe6; --el-button-disabled-border-color: #e5ebe6; --el-button-disabled-text-color: #66746b; }
+@media (max-width: 480px) {
+  .negotiation-chat { padding-inline: 15px; }
 }
 </style>

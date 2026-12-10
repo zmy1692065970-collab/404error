@@ -5,6 +5,9 @@ import com.campus.trade.domain.AccountStatus;
 import com.campus.trade.domain.Role;
 import com.campus.trade.domain.VerificationStatus;
 import com.campus.trade.repo.ItemRepository;
+import com.campus.trade.repo.OrderRepository;
+import com.campus.trade.domain.Item;
+import com.campus.trade.domain.OrderStatus;
 import com.campus.trade.repo.UserRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -33,12 +36,14 @@ public class ConsultationService {
             row.getString("id"), row.getString("item_id"), row.getString("item_title"),
             row.getString("nickname"), row.getObject("updated_at", LocalDateTime.class));
 
+    private final OrderRepository orders;
     private final ItemRepository items;
     private final UserRepository users;
     private final JdbcTemplate db;
     private final SimpleJdbcInsert insertMessage;
 
-    public ConsultationService(ItemRepository items, UserRepository users, JdbcTemplate db) {
+    public ConsultationService(ItemRepository items, UserRepository users, JdbcTemplate db, OrderRepository orders) {
+        this.orders = orders;
         this.items = items;
         this.users = users;
         this.db = db;
@@ -57,8 +62,25 @@ public class ConsultationService {
                 || seller.getVerificationStatus() != VerificationStatus.VERIFIED) {
             throw BusinessError.forbidden("卖家当前无法接受咨询");
         }
+        return findOrCreate(buyer, item, buyer);
+    }
+
+    @Transactional
+    public Summary openForTermination(String actor, String orderId) {
+        String itemId = orders.itemIdOf(orderId).orElseThrow(() -> BusinessError.missing("订单不存在"));
+        var item = items.findByIdForUpdate(itemId).orElseThrow();
+        var order = orders.lockOrder(orderId).orElseThrow();
+        if (!actor.equals(order.getBuyerId()) && !actor.equals(order.getSellerId()))
+            throw BusinessError.forbidden("仅交易双方可参与协商");
+        if (order.getStatus() != OrderStatus.PENDING_HANDOVER || order.getTerminationRequester() == null)
+            throw BusinessError.conflict("当前订单没有待处理的取消申请");
+        return findOrCreate(order.getBuyerId(), item, actor);
+    }
+
+    private Summary findOrCreate(String buyer, Item item, String actor) {
+        String itemId = item.getId();
         var existing = db.query(SUMMARIES + "WHERE c.item_id = ? AND c.buyer_id = ?",
-                SUMMARY, buyer, itemId, buyer);
+                SUMMARY, actor, itemId, buyer);
         if (!existing.isEmpty()) return existing.get(0);
 
         var id = UUID.randomUUID().toString();
@@ -66,7 +88,7 @@ public class ConsultationService {
                 INSERT INTO consultation(id, item_id, item_title, buyer_id, seller_id, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """, id, itemId, item.getTitle(), buyer, item.getSellerId(), LocalDateTime.now());
-        return db.queryForObject(SUMMARIES + "WHERE c.id = ?", SUMMARY, buyer, id);
+        return db.queryForObject(SUMMARIES + "WHERE c.id = ?", SUMMARY, actor, id);
     }
 
     public List<Summary> list(String user) {

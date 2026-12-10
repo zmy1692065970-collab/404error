@@ -34,6 +34,10 @@ const tabs = [
   ['OFFLINE', '草稿与已下架'],
   ['FROZEN', '已冻结'],
 ]
+const emptyLabels = {
+  ACTIVE: '暂无在售或已预订的商品', PENDING: '暂无待审核商品', SOLD: '暂无已售商品',
+  OFFLINE: '暂无草稿或已下架商品', FROZEN: '暂无已冻结商品',
+}
 const groups = {
   ALL: null,
   ACTIVE: ['LISTED', 'RESERVED'],
@@ -317,19 +321,27 @@ async function handleReturn(order, action) {
       </article>
     </section>
 
-    <section class="form-card">
-      <div class="order-tabs">
-        <button
-          v-for="[key, name] in tabs"
-          :key="key"
-          :class="{ active: tab === key }"
-          @click="tab = key"
-        >{{ name }}<i>{{ counts[key] || 0 }}</i></button>
+    <section class="inventory-panel" aria-label="商品列表">
+      <div class="inventory-filters" role="group" aria-label="按商品状态筛选">
+        <button v-for="[key, name] in tabs" :key="key" type="button"
+          :aria-pressed="tab === key" @click="tab = key">
+          {{ name }}<span v-if="counts[key]">{{ counts[key] }}</span>
+        </button>
       </div>
-      <div v-if="loading" class="empty-state">正在读取商品…</div>
-      <div v-else-if="!visible.length" class="empty-state compact">
-        <p>这个分类下还没有商品。</p>
-        <el-button type="primary" plain @click="$emit('open-publish')">去发布闲置</el-button>
+      <div v-if="loading" class="inventory-loading" role="status">正在读取商品…</div>
+      <div v-else-if="error && !rows.length" class="inventory-loading">
+        商品列表未能加载。<button class="inventory-retry" @click="load">重新加载</button>
+      </div>
+      <div v-else-if="!visible.length" class="inventory-empty">
+        <span class="inventory-symbol" aria-hidden="true"><el-icon><Goods /></el-icon></span>
+        <div class="inventory-copy">
+          <h3>{{ rows.length ? emptyLabels[tab] : '还没有发布商品' }}</h3>
+          <p>{{ rows.length ? '可以切换分类，查看其他商品。' : '发布第一件闲置后，就能在这里查看审核和出售进度。' }}</p>
+        </div>
+        <button v-if="!rows.length" class="inventory-action" @click="emit('open-publish')">
+          <el-icon aria-hidden="true"><Plus /></el-icon>发布闲置
+        </button>
+        <button v-else class="inventory-action secondary" @click="tab = 'ALL'">查看全部商品</button>
       </div>
       <el-table v-else :data="visible" style="width: 100%">
         <el-table-column label="商品" min-width="280">
@@ -400,6 +412,32 @@ async function handleReturn(order, action) {
 </template>
 
 <style scoped>
+.inventory-panel { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: white; }
+.inventory-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.inventory-filters button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 6px 13px; border-radius: 7px; color: #53635a; font-size: 13px; }
+.inventory-filters button:hover { background: #f2f5f1; }
+.inventory-filters button[aria-pressed='true'] { background: var(--mint); color: var(--green); font-weight: 700; }
+.inventory-filters button span { font-size: 11px; font-variant-numeric: tabular-nums; }
+.inventory-empty { display: flex; align-items: center; gap: 18px; padding: 32px clamp(18px, 4vw, 48px); background: linear-gradient(105deg, #f3f7f1, #fcfcf9 75%); }
+.inventory-symbol { display: grid; width: 58px; height: 58px; flex: none; place-items: center; border: 1px solid #cfdfd3; border-radius: 18px; background: #e4eee5; color: var(--green-2); font-size: 27px; }
+.inventory-copy { flex: 1; min-width: 0; }
+.inventory-copy h3 { margin: 0; font-size: 19px; color: var(--green); line-height: 1.45; }
+.inventory-copy p { margin: 5px 0 0; font-size: 13px; line-height: 1.65; color: #59695f; }
+.inventory-action { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; padding: 0 16px; min-height: 40px; border-radius: 8px; color: white; background: var(--green); font-size: 14px; font-weight: 600; }
+.inventory-action:hover { background: var(--green-2); }
+.inventory-action.secondary { background: white; border: 1px solid #c7d6ca; color: var(--green); }
+.inventory-action.secondary:hover { background: var(--mint); }
+.inventory-panel button:focus-visible { outline: 2px solid var(--green-2); outline-offset: 2px; }
+.inventory-loading { padding: 32px; text-align: center; color: var(--muted); }
+.inventory-retry { color: var(--green); text-decoration: underline; }
+@media (max-width: 640px) {
+  .inventory-filters { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 3px; padding: 8px; }
+  .inventory-filters button { padding: 5px 2px; min-height: 40px; }
+  .inventory-empty { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 14px 12px; padding: 22px 16px; }
+  .inventory-symbol { width: 43px; height: 43px; border-radius: 13px; font-size: 22px; }
+  .inventory-copy h3 { font-size: 17px; }
+  .inventory-action { grid-column: 2; justify-self: start; }
+}
 .seller-head {
   display: flex;
   align-items: flex-start;
