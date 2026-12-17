@@ -15,6 +15,7 @@ const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
 const tab = ref('ALL')
+const previewItem = ref(null)
 const showEdit = ref(false)
 const editTarget = ref(null)
 const editForm = ref({
@@ -155,7 +156,10 @@ function editAction(row) {
   emit('edit-item', row.id)
 }
 function openOrderFor(row) {
-  const order = orders.value.find((item) => item.itemId === row.id && item.sellerId === props.user?.id)
+  const order = salesOrders.value.find(order => order.itemId === row.id && (
+    row.status === 'SOLD' ? order.status === 'COMPLETED' :
+      ['PENDING_SELLER_CONFIRM', 'PENDING_HANDOVER', 'RETURNING', 'DISPUTED'].includes(order.status) || order.awaitingPhysicalReturn
+  ))
   if (order) emit('open-order', order.id)
   else emit('open-orders')
 }
@@ -184,7 +188,7 @@ async function saveEdit() {
   }
   busy.value = true
   try {
-    await api.request('/items/' + encodeURIComponent(editTarget.value.id), {
+    const saved = await api.request('/items/' + encodeURIComponent(editTarget.value.id), {
       method: 'PUT',
       body: JSON.stringify({
         title: form.title.trim(),
@@ -196,7 +200,7 @@ async function saveEdit() {
       }),
     })
     showEdit.value = false
-    ElMessage.success('商品已保存' + (editTarget.value.status === 'LISTED' ? '，价格变动会重新提交审核' : ''))
+    ElMessage.success(saved.status === 'PENDING_REVIEW' ? '商品已提交审核' : '修改已生效')
     await load()
   } catch (e) {
     ElMessage.error(e.message)
@@ -372,12 +376,28 @@ async function handleReturn(order, action) {
           <template #default="{ row }">
             <el-button v-if="row.status === 'LISTED'" link type="primary" :disabled="busy" @click="offShelf(row)">下架</el-button>
             <el-button v-if="canEdit(row) || ['DRAFT', 'REJECTED', 'DELISTED'].includes(row.status)" link type="primary" :disabled="busy" @click="editAction(row)">编辑</el-button>
-            <el-button v-if="['LISTED', 'RESERVED'].includes(row.status)" link @click="emit('open-item', row.id)">{{ row.status === 'LISTED' ? '详情与议价' : '查看' }}</el-button>
-            <el-button v-if="['RESERVED', 'SOLD'].includes(row.status)" link @click="openOrderFor(row)">订单</el-button>
+            <el-button v-if="row.status === 'LISTED'" link @click="emit('open-item', row.id)">详情与议价</el-button>
+            <el-button v-if="row.status === 'RESERVED'" link @click="previewItem = row">查看商品</el-button>
+            <el-button v-if="['RESERVED', 'SOLD'].includes(row.status)" link @click="openOrderFor(row)">查看订单</el-button>
           </template>
         </el-table-column>
       </el-table>
     </section>
+
+    <el-dialog :model-value="!!previewItem" title="商品详情" width="min(520px, 94vw)" @update:model-value="previewItem = null">
+      <article v-if="previewItem" class="inventory-preview">
+        <ItemPhotos :id="previewItem.id" :title="previewItem.title" gallery />
+        <h3>{{ previewItem.title }}</h3>
+        <el-tag effect="plain">{{ previewItem.statusLabel }}</el-tag>
+        <dl class="order-detail-grid">
+          <div><dt>商品标价</dt><dd class="order-amount">¥{{ previewItem.priceText }}</dd></div>
+          <div><dt>成色</dt><dd>{{ conditions[previewItem.itemCondition] || '未填写' }}</dd></div>
+          <div><dt>交付方式</dt><dd>{{ deliveryMethods[previewItem.deliveryMethod] || '未填写' }}</dd></div>
+        </dl>
+        <p>{{ previewItem.description || '暂无商品描述' }}</p>
+      </article>
+      <template #footer><el-button @click="previewItem = null">关闭</el-button></template>
+    </el-dialog>
 
     <el-dialog v-model="showEdit" title="编辑商品" width="min(560px, 94vw)" :close-on-click-modal="!busy">
       <form class="seller-edit-form" @submit.prevent="saveEdit">
@@ -401,7 +421,7 @@ async function handleReturn(order, action) {
             </select>
           </label>
         </div>
-        <p class="muted">在售商品改价后会重新进入审核；改标题或描述不影响在售状态。</p>
+        <p class="muted">单独改价立即生效。同时修改价格和商品资料需重新审核。</p>
         <div class="seller-edit-actions">
           <el-button :disabled="busy" @click="showEdit = false">取消</el-button>
           <el-button type="primary" native-type="submit" :loading="busy">保存</el-button>
@@ -412,6 +432,10 @@ async function handleReturn(order, action) {
 </template>
 
 <style scoped>
+.inventory-preview h3 { margin: 12px 0 8px; color: var(--ink); overflow-wrap: anywhere; }
+.inventory-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.inventory-preview :deep(.photo-gallery) { max-height: 32dvh; overflow-y: auto; }
+.inventory-preview :deep(.photo-gallery img) { width: 100%; max-height: 30dvh; background: var(--cream); border-radius: 8px; }
 .inventory-panel { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: white; }
 .inventory-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .inventory-filters button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 6px 13px; border-radius: 7px; color: #53635a; font-size: 13px; }

@@ -8,11 +8,12 @@
  * 两种模式都定时更新当前会话，回看历史时保留阅读位置。
  */
 import { onMounted, onBeforeUnmount, nextTick, ref } from 'vue'
-import { ArrowRight, ChatDotRound, Warning } from '@element-plus/icons-vue'
+import { ArrowLeft, ChatDotRound, Refresh, Promotion, Warning } from '@element-plus/icons-vue'
+import WantedChatActions from './WantedChatActions.vue'
 import { api, tokenKey } from '../api/client'
 
-const props = defineProps({ userId: { type: String, required: true }, initial: Object, focused: Boolean })
-const emit = defineEmits(['expired'])
+const props = defineProps({ userId: { type: String, required: true }, initial: Object, focused: Boolean, canPublish: Boolean })
+const emit = defineEmits(['expired', 'item', 'publish', 'read'])
 const threads = ref([])
 const active = ref(props.initial || null)
 const messages = ref([])
@@ -61,7 +62,11 @@ async function loadList() {
   listError.value = ''
   try {
     const rows = await api.request('/consultations')
-    if (current()) threads.value = rows
+    if (current()) {
+      threads.value = rows
+      const latest = rows.find(thread => thread.id === active.value?.id)
+      if (latest) active.value = latest
+    }
   } catch (error) {
     if (current()) handleError(error, listError)
   } finally {
@@ -101,6 +106,7 @@ async function loadMessages(background = false) {
       if (!document.hidden && current() && revision === messageRevision && last && readThrough.get(path) !== last) {
         await api.request('/consultations/' + active.value.id + '/read/' + last, { method: 'PUT' })
         readThrough.set(path, last)
+        if (current()) emit('read')
         if (current() && revision === messageRevision && !props.focused) await loadList()
       }
     }
@@ -115,16 +121,20 @@ async function loadMessages(background = false) {
 }
 
 function select(thread) {
-  if (active.value?.id === thread.id) return
+  if (active.value?.id === thread?.id) return
   selectionRevision++
   if (active.value) drafts.set(active.value.id, draft.value)
   active.value = thread
-  draft.value = drafts.get(thread.id) || ''
+  draft.value = drafts.get(thread?.id) || ''
   sendError.value = ''
   messages.value = []
   hasNewMessages.value = false
   sending.value = false
-  loadMessages()
+  if (thread) loadMessages()
+  else {
+    messageRevision++
+    fetching = loadingMessages.value = false
+  }
 }
 
 async function send() {
@@ -201,14 +211,13 @@ onBeforeUnmount(() => {
   </section>
 
   <!-- 模式二：消息中心的商品咨询页 -->
-  <section v-else class="consult-card">
+  <section v-else class="consult-card" :class="{ 'thread-open': active }">
     <aside class="thread-panel">
       <div class="panel-head">
         <div>
-          <h2>商品咨询</h2>
-          <p>{{ threads.length }} 个会话</p>
+          <h2>咨询会话 <small>{{ threads.length }}</small></h2>
         </div>
-        <el-button size="small" :loading="loadingList" @click="loadList">刷新</el-button>
+        <button type="button" class="chat-tool" aria-label="刷新会话列表" title="刷新会话列表" @click="loadList"><el-icon><Refresh /></el-icon></button>
       </div>
 
       <el-alert v-if="listError" :title="listError" type="error" :closable="false" show-icon />
@@ -216,7 +225,7 @@ onBeforeUnmount(() => {
       <div v-else-if="!threads.length && !loadingList" class="panel-empty">
         <el-icon><ChatDotRound /></el-icon>
         <h3>还没有咨询</h3>
-        <p>在商品详情页点「咨询卖家」即可开始对话。</p>
+        <p>从商品详情或校园求购发起私聊。</p>
       </div>
 
       <ul v-else class="thread-list">
@@ -229,24 +238,23 @@ onBeforeUnmount(() => {
           >
             <span class="thread-avatar">{{ initial(thread.peerNickname) }}</span>
             <span class="thread-info">
-              <strong>{{ thread.itemTitle }}</strong>
-              <small>{{ thread.peerNickname }}</small>
-              <small v-if="thread.lastMessage" class="thread-preview">{{ thread.lastMessage }}</small>
+              <strong>{{ thread.wantedId ? '求购 · ' : '' }}{{ thread.itemTitle }}</strong>
+              <small class="thread-preview">{{ thread.peerNickname }}<template v-if="thread.lastMessage"> · {{ thread.lastMessage }}</template></small>
             </span>
             <strong v-if="thread.unreadCount" class="thread-unread" :aria-label="thread.unreadCount + ' 条未读'">{{ thread.unreadCount }}</strong>
-            <el-icon class="thread-arrow"><ArrowRight /></el-icon>
           </button>
         </li>
       </ul>
     </aside>
 
-    <section v-if="active" class="conversation">
+    <section v-if="active" class="consult-dialogue" aria-label="当前对话">
       <header class="conv-head">
+        <button type="button" class="chat-tool thread-back" aria-label="返回会话列表" @click="select(null)"><el-icon><ArrowLeft /></el-icon></button>
         <div class="conv-title">
-          <h3>{{ active.itemTitle }}</h3>
-          <p>与 {{ active.peerNickname }} 的对话</p>
+          <h3>{{ active.peerNickname }}</h3>
+          <p>{{ active.wantedId ? '求购 · ' : '' }}{{ active.itemTitle }}</p>
         </div>
-        <el-button size="small" :loading="loadingMessages" @click="loadMessages">刷新</el-button>
+        <button type="button" class="chat-tool" aria-label="刷新当前对话" title="刷新当前对话" :disabled="loadingMessages" @click="loadMessages()"><el-icon><Refresh /></el-icon></button>
       </header>
 
       <el-alert v-if="messageError" :title="messageError" type="error" :closable="false" show-icon />
@@ -262,343 +270,124 @@ onBeforeUnmount(() => {
           @scroll="hasNewMessages && nearBottom($event.currentTarget) && (hasNewMessages = false)">
         <li v-for="message in messages" :key="message.id" class="chat-item" :class="{ mine: isMine(message) }">
           <span class="chat-avatar">{{ initial(isMine(message) ? '我' : active.peerNickname) }}</span>
-          <div class="chat-body">
+          <div class="message-content">
             <div class="chat-meta">
               <span>{{ isMine(message) ? '我' : active.peerNickname }}</span>
               <time>{{ formatTime(message.createdAt) }}</time>
             </div>
-            <p class="bubble">{{ message.content }}</p>
+            <div v-if="message.sharedItemId" class="message-text shared-product">
+              <strong>{{ message.content }}</strong>
+              <el-button v-if="message.itemStatus === 'LISTED'" size="small" @click="emit('item', message.sharedItemId)">{{ isMine(message) ? '查看商品' : '核对商品并购买' }}</el-button>
+              <small v-else>商品已不可购买</small>
+            </div>
+            <p v-else class="message-text">{{ message.content }}</p>
           </div>
         </li>
       </ol>
 
       <el-button v-if="hasNewMessages" text type="primary" @click="showLatest">有新消息，查看最新</el-button>
       <form class="composer" @submit.prevent="send">
-        <p class="composer-hint">
-          <el-icon><Warning /></el-icon>
-          请勿在未确认身份前进行转账。
-        </p>
         <el-input
           v-model="draft"
           type="textarea"
           aria-label="咨询内容"
-          placeholder="输入咨询内容"
+          :placeholder="'给' + active.peerNickname + '发消息…'"
           maxlength="1000"
           show-word-limit
-          :rows="3"
+          :rows="2"
+          resize="none"
           :disabled="sending"
         />
         <el-alert v-if="sendError" :title="sendError" type="error" :closable="false" />
+        <WantedChatActions v-if="active.wantedId && active.sellerId === userId && canPublish && !active.closed"
+          :key="active.id" :thread-id="active.id" :shared-ids="messages.map(m => m.sharedItemId).filter(Boolean)"
+          @publish="emit('publish')" @shared="loadMessages()" @expired="e => emit('expired',e)" />
         <div class="composer-actions">
+          <p class="composer-hint"><el-icon><Warning /></el-icon>确认身份后再转账</p>
           <el-button type="primary" native-type="submit" :loading="sending" :disabled="!draft.trim()">
-            发送消息
+            <el-icon><Promotion /></el-icon>发送消息
           </el-button>
         </div>
       </form>
     </section>
 
-    <div v-else class="conversation placeholder">
+    <div v-else class="consult-placeholder">
       <el-icon><ChatDotRound /></el-icon>
-      <h3>{{ threads.length ? '选择左侧的一条咨询' : '还没有进行中的咨询' }}</h3>
-      <p>{{ threads.length ? '点击后即可查看历史消息并继续对话。' : '从商品详情页点「咨询卖家」开始第一段对话。' }}</p>
+      <h3>{{ threads.length ? '选择会话，继续聊天' : '暂无对话' }}</h3>
     </div>
   </section>
 </template>
 
 <style scoped>
-.thread-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.thread-unread { border-radius: 1rem; padding: 2px 7px; background: var(--green); color: white; font-size: 12px; }
-/* ===== 模式二：消息中心（改版样式） ===== */
+.shared-product { display: grid; justify-items: start; gap: 8px; }
 .consult-card {
   display: grid;
-  grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr);
-  gap: 18px;
-  align-items: start;
-}
-
-.thread-panel,
-.conversation {
-  background: #fff;
-  border-radius: 16px;
-  box-shadow: 0 12px 32px rgba(21, 61, 50, 0.08);
-  padding: 18px 20px 20px;
-}
-
-.thread-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.panel-head,
-.conv-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #eef1ef;
-}
-
-.panel-head h2,
-.conv-head h3 {
-  margin: 0 0 3px;
-  font-size: 15px;
-  color: #22332d;
-}
-
-.panel-head p,
-.conv-head p {
-  margin: 0;
-  font-size: 12px;
-  color: #8a9a94;
-}
-
-.thread-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 30rem;
-  overflow: auto;
-}
-
-.thread-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  text-align: left;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  transition: background 0.2s, border-color 0.2s;
-  overflow-wrap: anywhere;
-}
-
-.thread-row:hover {
-  background: #f6f9f7;
-}
-
-.thread-row.active {
-  background: #eef5f0;
-  border-color: #d6e5dc;
-}
-
-.thread-avatar,
-.chat-avatar {
-  flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  font-weight: 600;
-  background: #eef4f0;
-  color: #2d6653;
-}
-
-.thread-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.thread-info strong {
-  font-size: 13px;
-  color: #22332d;
-  font-weight: 600;
-  white-space: nowrap;
+  grid-template-columns: clamp(240px, 28%, 310px) minmax(0, 1fr);
+  height: clamp(460px, 59dvh, 660px);
+  margin: 16px 0 36px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  background: white;
+  border: 1px solid #dbe3dd;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgb(24 48 39 / 5%);
+  color: var(--ink);
 }
-
-.thread-info small {
-  font-size: 12px;
-  color: #8a9a94;
-}
-
-.thread-arrow {
-  color: #c3cfc9;
-  font-size: 13px;
-}
-
-.panel-empty {
-  text-align: center;
-  padding: 34px 16px;
-  border: 1px dashed #e2e9e5;
-  border-radius: 14px;
-  background: #fcfdfc;
-  color: #7d8f88;
-}
-
-.panel-empty .el-icon {
-  font-size: 24px;
-  color: #b7c7c0;
-  margin-bottom: 6px;
-}
-
-.panel-empty h3 {
-  margin: 0 0 4px;
-  font-size: 14px;
-  color: #33453e;
-}
-
-.panel-empty p {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.conversation {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-height: 26rem;
-}
-
-.conversation .chat-history {
-  list-style: none;
-  margin: 0;
-  padding: 4px 2px;
-  max-height: 26rem;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.chat-item {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-}
-
-.chat-item.mine {
-  flex-direction: row-reverse;
-}
-
-.chat-item.mine .chat-meta {
-  flex-direction: row-reverse;
-}
-
-.chat-item.mine .chat-body {
-  align-items: flex-end;
-}
-
-.chat-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  max-width: 78%;
-}
-
-.chat-item.mine .chat-avatar {
-  background: #153d32;
-  color: #fff;
-}
-
-.chat-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: #9aa8a2;
-}
-
-.bubble {
-  margin: 0;
-  padding: 9px 13px;
-  border-radius: 12px 12px 12px 4px;
-  background: #f2f6f3;
-  color: #33453e;
-  font-size: 13px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.chat-item.mine .bubble {
-  background: #153d32;
-  color: #fff;
-  border-radius: 12px 12px 4px 12px;
-}
-
-.chat-state {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 12rem;
-  color: #8a9a94;
-  font-size: 13px;
-}
-
-.chat-state .el-icon {
-  font-size: 24px;
-  color: #b7c7c0;
-}
-
-.composer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border-top: 1px solid #eef1ef;
-  padding-top: 12px;
-}
-
-.composer-hint {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: #b5712d;
-}
-
-.composer-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.conversation.placeholder {
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  color: #8a9a94;
-  border: 1px dashed #e2e9e5;
-  background: #fcfdfc;
-  box-shadow: none;
-}
-
-.conversation.placeholder .el-icon {
-  font-size: 30px;
-  color: #b7c7c0;
-}
-
-.conversation.placeholder h3 {
-  margin: 4px 0;
-  font-size: 15px;
-  color: #33453e;
-}
-
-.conversation.placeholder p {
-  margin: 0;
-  font-size: 12px;
-}
-
-@media (max-width: 860px) {
-  .consult-card {
-    grid-template-columns: 1fr;
-  }
+.thread-panel, .consult-dialogue { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.thread-panel { background: #f9faf7; border-right: 1px solid var(--line); }
+.panel-head, .conv-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; min-height: 70px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.panel-head h2, .conv-title h3 { margin: 0; font-size: 17px; line-height: 1.4; color: var(--green); }
+.panel-head small { margin-left: 3px; font-size: 12px; font-weight: 500; color: #50665a; }
+.conv-head { padding-inline: 22px; }
+.conv-title { min-width: 0; flex: 1; }
+.conv-title p { margin: 2px 0 0; color: #627068; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-tool { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; color: #53675b; font-size: 17px; }
+.chat-tool:hover { background: var(--mint); }
+.thread-back { display: none; }
+.thread-list { overflow: auto; padding: 8px; margin: 0; list-style: none; }
+.thread-row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 13px 10px; text-align: left; border-radius: 9px; }
+.thread-row:hover { background: #f0f3ed; }
+.thread-row.active { background: #e4ede5; box-shadow: inset 3px 0 var(--green-2); }
+.thread-row:focus-visible, .chat-tool:focus-visible { outline: 2px solid var(--green-2); outline-offset: -2px; }
+.thread-avatar, .chat-avatar { flex: none; display: grid; place-items: center; border-radius: 12px; background: #e1eae1; color: #395847; font-weight: 600; }
+.thread-avatar { width: 36px; height: 36px; }
+.thread-info { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.thread-info strong, .thread-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-info strong { font-size: 14px; }
+.thread-preview, .panel-empty p { color: #65736a; font-size: 12px; }
+.thread-unread { padding: 2px 7px; background: var(--green); color: white; font-size: 12px; border-radius: 12px; }
+.consult-dialogue, .consult-placeholder { background: #f4f6f2; }
+.conv-head, .composer { background: #fff; }
+.consult-dialogue .chat-history { flex: 1; min-height: 0; overflow: auto; list-style: none; display: flex; flex-direction: column; gap: 16px; padding: 20px 22px; margin: 0; scrollbar-width: thin; }
+.chat-item { display: flex; align-items: flex-start; gap: 9px; }
+.chat-item.mine, .mine .chat-meta { flex-direction: row-reverse; }
+.chat-avatar { width: 30px; height: 30px; border-radius: 10px; font-size: 12px; }
+.mine .chat-avatar { background: #d2e3d7; }
+.message-content { min-width: 0; max-width: 78%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.mine .message-content { align-items: flex-end; }
+.chat-meta { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 11px; color: #637068; }
+.message-text { margin: 0; padding: 9px 13px; border-radius: 2px 13px 13px; background: white; border: 1px solid var(--line); color: var(--ink); font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+.mine .message-text { border-radius: 13px 2px 13px 13px; background: var(--green); color: white; border-color: var(--green); }
+.panel-empty, .chat-state, .consult-placeholder { display: grid; place-content: center; justify-items: center; gap: 8px; padding: 16px; text-align: center; color: #607268; }
+.chat-state, .panel-empty { flex: 1; }
+.chat-state p, .panel-empty p, .panel-empty h3, .consult-placeholder h3 { margin: 0; }
+.chat-state, .panel-empty h3, .consult-placeholder h3 { font-size: 14px; }
+.chat-state > .el-icon, .consult-placeholder > .el-icon, .panel-empty > .el-icon { width: 46px; height: 46px; font-size: 23px; color: #51715e; background: #e4ece3; border-radius: 15px; }
+.composer { margin-top: auto; flex: none; border-top: 1px solid var(--line); padding: 12px 20px; display: grid; gap: 8px; }
+.composer :deep(.el-textarea__inner) { box-shadow: none; padding: 8px 10px 16px; background: #f6f8f5; border-radius: 8px; font-size: 14px; }
+.composer :deep(.el-textarea__inner:focus) { box-shadow: inset 0 0 0 1px var(--green-2); }
+.composer :deep(.el-input__count) { background: transparent; font-size: 10px; }
+.composer-actions { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.composer-hint { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 12px; color: #746545; }
+.composer-actions .el-button { --el-button-bg-color: var(--green); --el-button-border-color: var(--green); --el-button-hover-bg-color: var(--green-2); --el-button-disabled-bg-color: #e7eee8; --el-button-disabled-border-color: #e7eee8; --el-button-disabled-text-color: #62736a; border-radius: 8px; }
+.composer-actions .el-button .el-icon { margin-right: 5px; }
+@media (max-width: 700px) {
+  .consult-card { grid-template-columns: minmax(0, 1fr); height: clamp(350px, 66dvh, 560px); margin-block: 12px 24px; }
+  .thread-panel { border-right: 0; }
+  .thread-open .thread-panel, .consult-placeholder { display: none; }
+  .thread-back { display: grid; }
+  .conv-head { min-height: 60px; padding: 8px 12px; }
+  .consult-dialogue .chat-history { padding: 14px 12px; }
+  .composer { padding: 10px 12px; }
 }
 
 /* ===== 模式一：订单协商弹窗内的紧凑聊天（沿用原有结构与样式） ===== */

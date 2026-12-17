@@ -24,10 +24,10 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="featured-window" aria-label="本期选物" aria-roledescription="轮播"
+           @mouseenter="hovered = true" @mouseleave="hovered = false"
            @focusin="focused = !!$event.target.closest('.feature-product')" @focusout="focused = false">
     <el-carousel ref="carousel" height="100%" arrow="never" indicator-position="none"
                  :interval="4000" :pause-on-hover="false" :autoplay="items.length > 1 && !paused && !focused && !hovered && !hidden"
-                 @mouseenter="hovered = true" @mouseleave="hovered = false"
                  @change="index => active = index">
       <el-carousel-item v-for="(item, index) in items" :key="item.id" :name="item.id" :aria-hidden="index !== active">
         <button class="feature-product" :tabindex="index === active ? 0 : -1" @click="emit('open', item)">
@@ -55,6 +55,13 @@ onBeforeUnmount(() => {
 .feature-controls { position: absolute; top: 10px; right: 10px; z-index: 3; display: flex; align-items: center; color: #fff; background: rgb(14 31 23 / 80%); border-radius: 20px; }
 .feature-controls button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: inherit; }
 .feature-controls span { font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (pointer: fine) {
+  .feature-controls { opacity: 0; pointer-events: none; transition: opacity 160ms ease; }
+  .featured-window:hover .feature-controls,
+  .featured-window:has(:focus-visible) .feature-controls { opacity: 1; pointer-events: auto; }
+}
 @media (max-width: 680px) { .featured-window { height: clamp(160px, 42vw, 210px); margin: 0 14px 14px; } }
-@media (prefers-reduced-motion: reduce) { .featured-window :deep(.el-carousel__item) { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .featured-window :deep(.el-carousel__item), .feature-controls { transition: none; }
+}
 </style>

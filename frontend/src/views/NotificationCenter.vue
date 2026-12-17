@@ -107,26 +107,35 @@ function typeLabel(item)
 }
 
 /** 读取本人通知；失败只报错，不伪造数据 */
+let listRequest = 0
 async function loadMine()
 {
+    const request = ++listRequest
     loading.value = true
     error.value = ''
     try
     {
         const data = await notificationApi.list({ page: page.value, pageSize: pageSize.value, unreadOnly: unreadOnly.value })
-        items.value = data?.items || []
+        if (request !== listRequest) return
         total.value = data?.total || 0
         unread.value = data?.unread || 0
+        if (page.value > totalPages.value)
+        {
+            page.value = totalPages.value
+            if (total.value > 0) return loadMine()
+        }
+        items.value = data?.items || []
     }
     catch (e)
     {
+        if (request !== listRequest) return
         items.value = []
         total.value = 0
         error.value = e?.message === 'HTTP 403' ? '请先登录后再查看通知' : `通知加载失败：${e?.message || '服务不可用'}`
     }
     finally
     {
-        loading.value = false
+        if (request === listRequest) loading.value = false
     }
 }
 
@@ -172,13 +181,15 @@ async function readOne(item)
     try
     {
         await notificationApi.markRead(item.id)
-        item.read = true
-        unread.value = Math.max(0, unread.value - 1)
-        // 「只看未读」里读掉一条后应当从列表移除，否则会出现“未读列表里躺着已读”。
         if (unreadOnly.value)
         {
-            items.value = items.value.filter(row => row.id !== item.id)
-            total.value = Math.max(0, total.value - 1)
+            // 已读会改变分页边界，由服务端返回当前页的新内容和总数。
+            loadMine()
+        }
+        else if (!item.read)
+        {
+            item.read = true
+            unread.value = Math.max(0, unread.value - 1)
         }
         // 通知顶栏角标同步一次，红点不必等下一次轮询才消失。
         emit('changed')

@@ -89,7 +89,7 @@ public class TransitionNotices {
             case PENDING_REVIEW -> NotificationTemplates.itemSubmitted(item, switch (previous) {
                 case "REJECTED" -> "SMI-01-ST-05";
                 case "DELISTED" -> "SMI-01-ST-10";
-                case "LISTED" -> null; // 价格变动重新送审，无独立 SMI 编号
+                case "LISTED" -> null; // 在售商品重新送审，无独立 SMI 编号
                 default -> "SMI-01-ST-02";
             });
             case LISTED -> change == null || "PENDING_REVIEW".equals(previous) ? NotificationTemplates.itemApproved(item) : null;

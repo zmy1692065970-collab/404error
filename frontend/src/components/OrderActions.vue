@@ -173,8 +173,11 @@ async function submit() {
     const path = (responds ? 'reschedules/' + proposalId.value + '/' : '') + paths[action.value]
     if (action.value === 'HANDOVER_CODE') {
       const revision = inspectionRevision.value
+      issuedCode.value = null
       const code = await api.request(base.value + '/' + path, { method: 'POST' })
-      if (inspectionRevision.value === revision) issuedCode.value = code
+      if (inspectionRevision.value === revision && available.value.includes('HANDOVER_CODE')) issuedCode.value = code
+      action.value = ''
+      return
     } else if (action.value === 'HANDOVER') {
       await api.request(base.value + '/' + path, { method: 'POST', body: JSON.stringify(body) })
       confirmationCode.value = ''
@@ -263,9 +266,11 @@ async function viewEvidence() {
       <template v-if="order.deliveryMethod === 'IN_PERSON'">当面验货后生成确认码，交给本单卖家。</template>
       卖家登记实际交付后，你可以确认收货。
     </p>
-    <p v-if="issuedCode && available.includes('HANDOVER_CODE')" role="status">
-      本单确认码 <strong>{{ issuedCode.code }}</strong> · 有效至 {{ at(issuedCode.expiresAt) }}。重新生成、双方同意改期或申请取消订单后，旧码失效。
-    </p>
+    <div v-if="issuedCode && userId === order.buyerId && available.includes('HANDOVER_CODE')" class="inspection-code" role="status">
+      <b>向本单卖家出示确认码</b>
+      <strong>{{ issuedCode.code }}</strong>
+      <span>有效至 {{ at(issuedCode.expiresAt) }}。重新生成、双方同意改期或申请取消后，旧码失效。</span>
+    </div>
     <p v-if="order.status === 'PENDING_HANDOVER' && order.handover && userId === order.sellerId">
       交付已登记，等待买家确认收货。
     </p>
@@ -282,7 +287,7 @@ async function viewEvidence() {
         :key="option"
         :type="['CANCEL', 'REJECT'].includes(option) ? 'default' : 'primary'"
         @click="choose(option)"
-        >{{ names[option] }}</el-button
+        >{{ option === 'HANDOVER_CODE' && issuedCode ? '重新生成确认码' : names[option] }}</el-button
       >
     </div>
     <form v-else class="trade-order-form" @submit.prevent="submit">
@@ -332,7 +337,7 @@ async function viewEvidence() {
         <div class="order-buttons">
           <el-button @click="choose('')" :disabled="busy">返回</el-button
           ><el-button type="primary" native-type="submit" :loading="busy"
-            >提交{{ names[action] }}</el-button
+            >{{ action === 'HANDOVER_CODE' ? '已验货，生成确认码' : '提交' + names[action] }}</el-button
           >
         </div>
       </fieldset>
@@ -340,3 +345,9 @@ async function viewEvidence() {
     <p v-if="error" role="alert" class="trade-error">{{ error }}</p>
   </section>
 </template>
+
+<style scoped>
+.inspection-code { display: grid; gap: 6px; padding: 14px 16px; margin: 12px 0; border: 1px solid #cbdcd1; border-radius: 10px; background: var(--mint); color: var(--green); }
+.inspection-code strong { font: 700 clamp(24px, 5vw, 32px)/1.3 monospace; letter-spacing: .12em; user-select: all; }
+.inspection-code span { font-size: 13px; line-height: 1.5; }
+</style>

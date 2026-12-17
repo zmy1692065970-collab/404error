@@ -30,6 +30,8 @@ import javax.imageio.ImageIO;
 @ActiveProfiles("demo")
 class ItemLifecycleTests {
     @Autowired ItemService service;
+    @Autowired com.campus.trade.notify.NotificationDispatcher dispatcher;
+    @Autowired com.campus.trade.notify.NotificationService notifications;
     @Autowired com.campus.trade.service.RestockService restocks;
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
     @Autowired com.campus.trade.notify.StateChangeScannerJob scanner;
@@ -117,25 +119,29 @@ class ItemLifecycleTests {
     }
 
     @Test
-    void favoriteReceivesOneAlertOnlyAfterApprovalAndWhileSubscribed() throws Exception {
-        String id = pending(), buyer = account(Role.STUDENT);
+    void listedPriceChangesDeliverUnreadAlertsToSubscribedFavorites() throws Exception {
+        String id = pending(), buyer = account(Role.STUDENT), muted = account(Role.STUDENT);
         service.audit(id, auditor, new AuditRequest(true, null, version(id)));
-        service.edit(id, seller, form("100.00"));
-        service.claim(id, auditor, version(id));
-        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
+        service.edit(id, seller, form("100"));
         service.favorite(buyer, id);
-        service.setPriceAlerts(buyer, id, true);
-        String query = "SELECT content FROM event_outbox WHERE recipient_id=? AND aggregate_id=? AND event_type='FAVORITE_PRICE_DROP'";
+        service.favorite(muted, id);
+        service.setPriceAlerts(muted, id, false);
+        service.favorite(muted, id);
+        assertEquals(ItemStatus.LISTED, service.edit(id, seller, form("80")).getStatus());
+        assertEquals(new BigDecimal("80.00"), service.get(id).getPrice());
         service.edit(id, seller, form("80.00"));
-        assertTrue(db.queryForList(query, String.class, buyer, id).isEmpty());
-        service.claim(id, auditor, version(id));
-        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
-        service.edit(id, seller, form("80.00"));
+        service.edit(id, seller, form("90"));
+        service.edit(id, seller, form("80"));
         service.unfavorite(buyer, id);
-        service.edit(id, seller, form("60.00"));
-        service.claim(id, auditor, version(id));
-        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
-        assertEquals(List.of("程序设计教材：¥100.00 → ¥80.00"), db.queryForList(query, String.class, buyer, id));
+        service.edit(id, seller, form("60"));
+        String query = "SELECT id FROM event_outbox WHERE aggregate_id=? AND event_type='FAVORITE_PRICE_DROP'";
+        var events = db.queryForList(query, String.class, id);
+        assertEquals(2, events.size());
+        for (String event : events) dispatcher.dispatchOne(event, java.time.LocalDateTime.now().plusSeconds(1));
+        var inbox = notifications.list(buyer, 1, 10, true).items();
+        assertEquals(Set.of("程序设计教材：¥100.00 → ¥80.00", "程序设计教材：¥90.00 → ¥80.00"),
+                inbox.stream().filter(n -> id.equals(n.refId())).map(n -> n.content()).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(0, notifications.unreadCount(muted));
     }
 
     @Test
@@ -331,7 +337,8 @@ class ItemLifecycleTests {
         assertEquals(ItemStatus.PENDING_REVIEW, service.onShelf(id, seller).getStatus());
         service.claim(id, auditor, version(id));
         service.audit(id, auditor, new AuditRequest(true, null, version(id)));
-        assertEquals(ItemStatus.PENDING_REVIEW, service.edit(id, seller, form("9.90")).getStatus());
+        assertEquals(ItemStatus.LISTED, service.edit(id, seller, form("9.90")).getStatus());
+        service.addImage(id, seller, photo(2));
         scanner.scanOnce();
         assertEquals(4, db.queryForObject("""
                 SELECT count(*) FROM event_outbox WHERE aggregate_id=? AND event_type='ITEM_SUBMITTED'

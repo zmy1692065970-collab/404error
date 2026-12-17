@@ -62,16 +62,13 @@ const canAudit = computed(() => user.value?.role === 'AUDITOR')
 const canGovern = computed(() => ['ADMIN', 'AUDITOR'].includes(user.value?.role))
 const showReport = ref(false)
 const reportItem = ref(null)
-// 顶栏消息角标：未读数来自真实接口，进入消息中心后红点熄灭（详见 useMessageBadge）。
 const {
-  unread: messageUnread,
-  hasNew: hasNewMessage,
+  unread: messageUnread, notices: unreadNotices, chats: unreadChats,
   badgeText: messageBadgeText,
   start: startMessageBadge,
   stop: stopMessageBadge,
   refresh: refreshMessageBadge,
-  markSeen: markMessagesSeen,
-} = useMessageBadge()
+} = useMessageBadge(canReadTrades)
 // 「我的商品」里点编辑时带上商品 id，发布页据此预载该商品，可补图后再提交审核。
 const publishEditId = computed(() => route.name === 'publish' && typeof route.query.edit === 'string' ? route.query.edit : '')
 
@@ -107,7 +104,9 @@ const orderNames = {
   COMPLETED: '已完成',
   CANCELLED: '已取消',
 }
-const listError = ref('')
+const orderError = ref('')
+const auditError = ref('')
+const listError = computed(() => page.value === 'orders' ? orderError.value : page.value === 'admin' ? auditError.value : '')
 let listRevision = 0
 const loading = ref(false)
 const marketError = ref('')
@@ -219,7 +218,7 @@ const pageMeta = computed(() => {
       messages: ['消息中心', '查看交易与审核通知，收发商品咨询'],
       orders: ['我的订单', '每一次交接，都值得被认真记录'],
       todos: ['我的待办', '处理交易请求、买家报价和被驳回的商品'],
-      wanted: ['校园求购', '发布想找的物品，或用自己的在售商品回应同学'],
+      wanted: ['校园求购', '发布你想找的物品，私聊商量价格和交付方式'],
       profile: ['个人中心', '管理资料、认证与交易记录'],
       admin: ['治理工作台', '审核商品、受理举报，共同维护校园交易秩序'],
     })[page.value] || ['拾光校园', '让闲置找到下一位主人']
@@ -263,7 +262,7 @@ function navigate(target) {
   const allowed = allowedPage(target)
   if (!allowed) return
   if (target === 'messages') {
-    messageTab.value = 'notices'
+    messageTab.value = unreadChats.value && !unreadNotices.value ? 'consultations' : 'notices'
     initialConsultation.value = null
   }
   const location = { name: allowed, query: allowed === 'home' ? marketQuery.value : {} }
@@ -295,7 +294,10 @@ async function activateRoute() {
   buying.value = false
   const previous = page.value
   page.value = target
-  listError.value = ''
+  orderError.value = ''
+  auditError.value = ''
+  orderLoading.value = false
+  auditLoading.value = false
   listRevision++
   detailRequest++
   detailError.value = ''
@@ -309,8 +311,7 @@ async function activateRoute() {
   if (target === 'home' || target === 'detail') readMarketQuery(route.query)
   if (target === 'home') loadRemote(previous === 'detail')
   if (target === 'detail') loadDetail(route.params.id)
-  // 打开消息中心即视为「已查看」：顶栏红点熄灭；不会把未读批量改成已读。
-  if (target === 'messages') markMessagesSeen()
+  if (target === 'messages') refreshMessageBadge()
   if (previous !== target) window.scrollTo({ top: 0 })
 }
 
@@ -384,16 +385,26 @@ async function loadDetail(id) {
   }
 }
 
-function openNotifiedOrder(id) {
+function openTodoOrder(id) {
   if (!canReadTrades.value) return navigate('orders')
   navigate('orders')
   orderTab.value = 'all'
   openOrderDetail({ id })
 }
 
-function openOrderDetail(order) {
+function openNotifiedOrder(id) {
+  if (page.value !== 'messages') return
+  if (!canReadTrades.value) {
+    ElMessage.info('当前账号无法查看交易订单')
+    return
+  }
+  openOrderDetail({ id }, { remember: false })
+  loadList('orders')
+}
+
+function openOrderDetail(order, { remember = true } = {}) {
   selectedOrderId.value = order.id
-  rememberOrders(order.id)
+  if (remember) rememberOrders(order.id)
   showOrderDetail.value = true
 }
 
@@ -445,7 +456,10 @@ async function toggleFavorite(item) {
     if (session !== sessionRevision) return
     if (!add) favoriteRows.value = favoriteRows.value.filter(row => row.itemId !== item.id)
     await loadFavorites()
-    if (session === sessionRevision) ElMessage.success(add ? '已收藏' : '已取消收藏')
+    if (session === sessionRevision) {
+      const watching = add && favoriteRows.value.some(row => row.itemId === item.id && row.priceAlerts)
+      ElMessage.success(watching ? '已收藏，降价时会通知你' : add ? '已收藏' : '已取消收藏')
+    }
   } catch (error) {
     if (session === sessionRevision) reportError(error)
   } finally {
@@ -463,6 +477,12 @@ async function changePriceAlerts(row, enabled) {
   finally { if (session === sessionRevision) busy.value = false }
 }
 
+function openConversation(thread) {
+  navigate('messages')
+  messageTab.value = 'consultations'
+  initialConsultation.value = thread
+}
+
 async function startConsultation(item) {
   if (!requireLogin() || startingConsultation.value) return
   const session = sessionRevision
@@ -473,9 +493,7 @@ async function startConsultation(item) {
       method: 'POST', body: JSON.stringify({ itemId: item.id }),
     })
     if (session !== sessionRevision || detail !== detailRequest || page.value !== 'detail') return
-    navigate('messages')
-    messageTab.value = 'consultations'
-    initialConsultation.value = thread
+    openConversation(thread)
   } catch (error) {
     if (session === sessionRevision && detail === detailRequest && page.value === 'detail') reportError(error)
   } finally {
@@ -627,14 +645,15 @@ function orderRow(record) {
 // 切换页面或账号后，较早请求的响应可能最后返回。用版本号避免旧结果覆盖当前列表。
 async function loadList(target) {
   const revision = ++listRevision
-  listError.value = ''
+  const requestError = target === 'orders' ? orderError : auditError
+  requestError.value = ''
   try {
     if (target === 'orders') {
       orderLoading.value = true
       const rows = await api.listOrders()
       if (revision === listRevision) {
         orders.value = rows.map(orderRow)
-        if (showOrderDetail.value && selectedOrder.value)
+        if (page.value === 'orders' && showOrderDetail.value && selectedOrder.value)
           orderSide.value = selectedOrder.value.buyerId === user.value.id ? 'buy' : 'sell'
       }
     } else if (target === 'admin') {
@@ -654,7 +673,7 @@ async function loadList(target) {
     }
   } catch (error) {
     if (revision === listRevision) {
-      listError.value = error.message
+      requestError.value = error.message
       if (error.status === 401) reportError(error)
     }
   } finally {
@@ -663,25 +682,14 @@ async function loadList(target) {
   }
 }
 
-const checkoutItem = ref(null)
-async function startOrder() {
+function startOrder() {
   if (!requireLogin()) return
   if (user.value.role !== 'STUDENT' || user.value.verificationStatus !== 'VERIFIED') {
     ElMessage.warning('下单前请先完成学生认证')
     navigate('profile')
     return
   }
-  const item = selectedItem.value
-  const buyer = user.value.id
-  try {
-    const offers = await api.request('/price-offers/' + item.id)
-    if (item !== selectedItem.value || buyer !== user.value?.id || page.value !== 'detail') return
-    const agreement = offers.find(row => row.status === 'ACCEPTED')
-    checkoutItem.value = { ...item, price: agreement?.amount ?? item.price }
-    buying.value = true
-  } catch (error) {
-    reportError(error)
-  }
+  buying.value = true
 }
 
 function orderCreated(order) {
@@ -885,13 +893,13 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
         <div class="top-actions">
           <button
             class="icon-button"
-            :class="{ 'is-alerting': hasNewMessage }"
-            :title="hasNewMessage ? `有 ${messageUnread} 条新消息` : '消息'"
+            :class="{ 'is-alerting': messageUnread > 0 }"
+            :title="messageUnread ? `有 ${messageUnread} 条未读消息` : '消息中心'"
+            :aria-label="messageUnread ? `消息中心，${messageUnread} 条未读消息` : '消息中心'"
             @click="navigate('messages')"
           >
             <el-icon><Bell /></el-icon>
-            <!-- 有新消息时红点闪烁；进入消息中心看过之后自动消失 -->
-            <i v-if="hasNewMessage" class="unread-badge">{{ messageBadgeText }}</i>
+            <i v-if="messageUnread > 0" class="unread-badge">{{ messageBadgeText }}</i>
           </button>
           <el-button v-if="!isLoggedIn" class="login-btn" @click="requireLogin">
             登录 / 注册
@@ -1078,8 +1086,8 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
                   <el-icon><ArrowRight /></el-icon>
                 </el-button>
               </div>
-              <PriceOffers v-if="canReadTrades" :key="user.id + selectedItem.id" :item="selectedItem" :user-id="user.id" :can-act="canStartTrade" @expired="reportError" />
-              <div class="detail-actions">
+              <PriceOffers v-if="canReadTrades && selectedItem.sellerId === user.id" :key="user.id + selectedItem.id" :item="selectedItem" :user-id="user.id" :can-act="canStartTrade" @expired="reportError" />
+              <div class="detail-actions" :class="{ 'seller-detail-actions': selectedItem.sellerId === user?.id }">
                 <el-button v-if="!user || canStartTrade || (canReadTrades && favoriteIds.has(selectedItem.id))" size="large" @click="toggleFavorite(selectedItem)">
                   <el-icon>
                     <StarFilled v-if="favoriteIds.has(selectedItem?.id)" />
@@ -1090,7 +1098,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
                 <el-button
                   type="primary"
                   size="large"
-                  v-if="(!user || canStartTrade) && selectedItem.sellerId !== user?.id"
+                  v-if="(!user || canReadTrades) && selectedItem.sellerId !== user?.id"
                   @click="startOrder"
                 >
                   我想要
@@ -1141,8 +1149,8 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
         </div>
       </template>
 
-      <TradeTodos v-else-if="page === 'todos'" :key="user.id" :can-publish="canStartTrade" @order="openNotifiedOrder" @edit="openEditItem" @item="openOwnItem" @expired="reportError" />
-      <WantedBoard v-else-if="page === 'wanted'" :key="user.id" :can-publish="canStartTrade" @item="openOwnItem" @expired="reportError" />
+      <TradeTodos v-else-if="page === 'todos'" :key="user.id" :can-publish="canStartTrade" @order="openTodoOrder" @edit="openEditItem" @item="openOwnItem" @expired="reportError" />
+      <WantedBoard @chat="openConversation" v-else-if="page === 'wanted'" :key="user.id" :can-publish="canStartTrade" @expired="reportError" />
       <MarketEditor
         v-else-if="page === 'publish'"
         :user="user"
@@ -1156,16 +1164,16 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
         <div class="order-tabs">
           <button :class="{ active: messageTab === 'notices' }" @click="messageTab = 'notices'">
             通知中心
-            <i v-if="messageUnread">{{ messageUnread }}</i>
+            <i v-if="unreadNotices">{{ unreadNotices }}</i>
           </button>
           <button :class="{ active: messageTab === 'records' }" @click="messageTab = 'records'">交易与审核记录</button>
-          <button v-if="canReadTrades" :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
+          <button v-if="canReadTrades" :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">交易私聊 <i v-if="unreadChats">{{ unreadChats }}</i></button>
         </div>
         <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'"
                             @open-order="openNotifiedOrder" @open-item="openOwnItem" @changed="refreshMessageBadge" />
         <NoticeInbox v-else-if="messageTab === 'records'" :key="user.id" @open-order="openNotifiedOrder"
                      @supplement="id => router.push({ name: 'profile', query: { supplement: id } })" />
-        <ConsultationInbox v-else :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
+        <ConsultationInbox v-else @read="refreshMessageBadge" :can-publish="canStartTrade" @publish="navigate('publish')" @item="openOwnItem" :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
       </template>
       <template v-else-if="page === 'mine' && user">
         <SellerItems
@@ -1347,7 +1355,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
       </button>
     </el-dialog>
 
-    <OrderAppointment v-if="buying && checkoutItem && user" :key="user.id + checkoutItem.id" :item="checkoutItem" :user-id="user.id" @close="buying = false" @created="orderCreated" @expired="reportError" />
+    <OrderAppointment v-if="buying && selectedItem && user" :key="user.id + selectedItem.id" :item="selectedItem" :user-id="user.id" :can-act="canStartTrade" @close="buying = false" @created="orderCreated" @expired="reportError" />
     <el-dialog :model-value="Boolean(negotiationId)" title="协商取消订单" class="negotiation-dialog"
       width="min(520px, calc(100vw - 24px))" align-center append-to-body
       @update:model-value="value => { if (!value) negotiationId = null }">
@@ -1371,9 +1379,9 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
         <el-button text @click="openOwnOrder(negotiationId); negotiationId = null">处理订单 <el-icon><ArrowRight /></el-icon></el-button></template>
     </el-dialog>
     <el-dialog v-model="showOrderDetail" width="min(560px, 94vw)" class="order-dialog" title="订单详情" :close-on-click-modal="!orderSaving" :close-on-press-escape="!orderSaving" :show-close="!orderSaving" @close="closeOrderDetail">
-      <el-alert v-if="listError" :title="listError" type="error" :closable="false" />
+      <el-alert v-if="orderError" :title="orderError" type="error" :closable="false" />
       <div v-else-if="orderLoading || !selectedOrder" class="muted">{{ orderLoading ? '正在读取订单…' : '未找到该订单' }}</div>
-      <div v-else class="order-detail">
+      <div v-if="!orderError && selectedOrder" v-show="!orderLoading" class="order-detail">
         <div class="order-detail-product">
           <ItemPhotos :id="selectedOrder.itemId" :title="selectedOrder.title" />
           <div>

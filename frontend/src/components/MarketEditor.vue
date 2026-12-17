@@ -233,7 +233,7 @@ onMounted(() => {
         <el-input v-model="draft.description" type="textarea" maxlength="1000" :rows="4" />
       </el-form-item>
       <p v-if="listed">
-        修改在售商品价格会重新送审。如需调整图片，请先在下方「我的发布」下架商品，改好后重新送审。
+        在售商品单独改价立即生效。如需调整图片，请先在下方「我的发布」下架商品，改好后重新送审。
       </p>
       <el-form-item v-else label="实物图片（1～9 张，每张最多 5 MB）">
         <input

@@ -131,7 +131,7 @@ button {
   position: relative;
   padding: 7px;
 }
-/* 顶栏消息角标：有未读时红点持续闪烁，点开消息中心看过之后消失 */
+/* 顶栏消息角标随未读通知数显示。 */
 .icon-button .unread-badge {
   position: absolute;
   top: -3px;
@@ -703,6 +703,8 @@ button {
 .detail-actions .el-button {
   flex: 1;
 }
+.seller-detail-actions .el-button { flex: none; color: var(--green); border-color: #c6d5cd; }
+.el-dialog.purchase-dialog { --el-color-primary: var(--green); border-radius: 14px; padding: 22px; }
 .safe-note {
   color: #8a9890;
   font-size: 11px;

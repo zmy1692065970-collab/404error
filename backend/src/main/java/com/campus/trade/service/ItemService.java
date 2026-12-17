@@ -148,19 +148,27 @@ public class ItemService {
     public Item edit(String id, String seller, ItemRequest request) {
         Item item = editable(id, seller);
         BigDecimal oldPrice = item.getPrice();
-        ItemRequest previousTerms = terms(item);
+        ItemRequest previousTerms = termsAtPrice(item, oldPrice);
         apply(item, request);
         if (item.getStatus() == ItemStatus.LISTED) {
             validateFields(item);
-            if (!Objects.equals(oldPrice, item.getPrice())) queue(item, seller);
-            else if (!previousTerms.equals(terms(item)))
+            boolean priceChanged = oldPrice.compareTo(item.getPrice()) != 0;
+            boolean detailsChanged = !previousTerms.equals(termsAtPrice(item, oldPrice));
+            if (priceChanged && detailsChanged) {
+                queue(item, seller);
+            } else if (priceChanged || detailsChanged) {
                 history.record("ITEM", id, "LISTED", "LISTED", seller, "商品交易条件已更新");
+                if (priceChanged) {
+                    notifyPriceChanges(item, UUID.randomUUID().toString());
+                    if (item.getPrice().compareTo(oldPrice) < 0) restocks.notifyMatches(item);
+                }
+            }
         }
         return item;
     }
 
-    private static ItemRequest terms(Item item) {
-        return new ItemRequest(item.getCategoryId(), item.getTitle(), item.getDescription(), item.getPrice(),
+    private static ItemRequest termsAtPrice(Item item, BigDecimal price) {
+        return new ItemRequest(item.getCategoryId(), item.getTitle(), item.getDescription(), price,
                 item.getItemCondition(), item.getDeliveryMethod());
     }
 
@@ -426,9 +434,12 @@ public class ItemService {
 
     public void favorite(String user, String id) {
         // 与商品上下架及同一商品的收藏操作串行，重复请求不会生成两条收藏。
-        ItemVisibility.requireListed(locked(id));
-        if (favorites.findByUserIdAndItemId(user, id).isEmpty())
-            favorites.save(new Favorite(user, id));
+        Item item = ItemVisibility.requireListed(locked(id));
+        if (favorites.findByUserIdAndItemId(user, id).isEmpty()) {
+            Favorite favorite = new Favorite(user, id);
+            favorite.setWatchedPrice(item.getPrice());
+            favorites.save(favorite);
+        }
     }
 
     public void unfavorite(String user, String id) {
@@ -443,11 +454,11 @@ public class ItemService {
         else if (favorite.getWatchedPrice() == null) favorite.setWatchedPrice(ItemVisibility.requireListed(item).getPrice());
     }
 
-    private void notifyPriceChanges(Item item, String approvalId) {
+    private void notifyPriceChanges(Item item, String occurrence) {
         for (var favorite : favorites.findByItemIdAndWatchedPriceIsNotNull(item.getId())) {
             var previous = favorite.getWatchedPrice();
             if (item.getPrice().compareTo(previous) < 0) {
-                notices.notifyOnce("FAVORITE_PRICE_DROP", "ITEM", item.getId(), favorite.getUserId(), approvalId,
+                notices.notifyOnce("FAVORITE_PRICE_DROP", "ITEM", item.getId(), favorite.getUserId(), occurrence,
                         "收藏商品降价了", item.getTitle() + "：¥" + previous.toPlainString() + " → ¥" + item.getPrice().toPlainString());
             }
             favorite.setWatchedPrice(item.getPrice());

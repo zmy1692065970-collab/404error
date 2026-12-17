@@ -33,6 +33,11 @@ public class ConsultationController {
         return ApiResponse.ok(consultations.list(auth.getName()));
     }
 
+    @GetMapping("/unread-count")
+    public ApiResponse<?> unreadCount(Authentication auth) {
+        return ApiResponse.ok(consultations.unreadCount(auth.getName()));
+    }
+
     @GetMapping("/{id}/messages")
     public ApiResponse<?> messages(Authentication auth, @PathVariable String id) {
         return ApiResponse.ok(consultations.messages(auth.getName(), id));
@@ -43,6 +48,13 @@ public class ConsultationController {
     public ApiResponse<?> send(Authentication auth, @PathVariable String id,
             @Valid @RequestBody MessageRequest request) {
         return ApiResponse.ok(consultations.send(auth.getName(), id, request.content()));
+    }
+
+    @PostMapping("/{id}/items")
+    @PreAuthorize("hasAuthority('TRADE_CREATE')")
+    public ApiResponse<?> shareItem(Authentication auth, @PathVariable String id, @Valid @RequestBody OpenRequest request) {
+        consultations.shareItem(auth.getName(), id, request.itemId());
+        return ApiResponse.ok();
     }
 
     @PutMapping("/{id}/read/{through}")
