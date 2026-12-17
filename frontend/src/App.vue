@@ -5,14 +5,20 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, tokenKey } from './api/client'
 import { conditions, deliveryMethods } from './data/tradeLabels'
 import ItemPhotos from './components/ItemPhotos.vue'
+import FeaturedCarousel from './components/FeaturedCarousel.vue'
 import MarketEditor from './components/MarketEditor.vue'
+import ReviewComparison from './components/ReviewComparison.vue'
+import TradeTodos from './components/TradeTodos.vue'
+import WantedBoard from './components/WantedBoard.vue'
 import IdentityPanel from './components/IdentityPanel.vue'
 import ConsultationInbox from './components/ConsultationInbox.vue'
 import OrderActions from './components/OrderActions.vue'
+import PriceOffers from './components/PriceOffers.vue'
 import SellerItems from './components/SellerItems.vue'
 import OrderAppointment from './components/OrderAppointment.vue'
 import NoticeInbox from './components/NoticeInbox.vue'
 import NotificationCenter from './views/NotificationCenter.vue'
+import RestockSubscriptions from './components/RestockSubscriptions.vue'
 import ReportDialog from './components/ReportDialog.vue'
 import FooterHelp from './components/FooterHelp.vue'
 import MyGovernance from './components/MyGovernance.vue'
@@ -97,6 +103,7 @@ const orderNames = {
   RETURNING: '退货中',
   DISPUTED: '纠纷中',
   PENDING_HANDOVER: '待交付',
+  NEGOTIATING: '取消协商中',
   COMPLETED: '已完成',
   CANCELLED: '已取消',
 }
@@ -113,9 +120,10 @@ const items = ref([])
 // 精选复用商品列表已取得的照片。
 const covers = ref({})
 const featured = computed(() => {
-  if (loading.value || Object.keys(marketQuery.value).length) return null
+  if (loading.value) return []
   const photographed = items.value.filter(item => covers.value[item.id])
-  return photographed.find(item => !item.title.startsWith('【工作台测试】')) || photographed[0]
+  const products = photographed.filter(item => !item.title.startsWith('【工作台测试】'))
+  return products.length ? products : photographed
 })
 const appliedAdvancedFilters = computed(() => ['minPrice', 'maxPrice', 'condition', 'delivery']
   .filter(key => marketQuery.value[key]).length)
@@ -210,6 +218,8 @@ const pageMeta = computed(() => {
       mine: ['我的商品', '管理已发布的商品，处理退货与退款'],
       messages: ['消息中心', '查看交易与审核通知，收发商品咨询'],
       orders: ['我的订单', '每一次交接，都值得被认真记录'],
+      todos: ['我的待办', '处理交易请求、买家报价和被驳回的商品'],
+      wanted: ['校园求购', '发布想找的物品，或用自己的在售商品回应同学'],
       profile: ['个人中心', '管理资料、认证与交易记录'],
       admin: ['治理工作台', '审核商品、受理举报，共同维护校园交易秩序'],
     })[page.value] || ['拾光校园', '让闲置找到下一位主人']
@@ -225,11 +235,11 @@ const orderFilters = [{ value: 'all', label: '全部订单' },
   ...Object.entries(orderNames).map(([value, label]) => ({ value, label }))]
 const orderCounts = computed(() => {
   const counts = { all: sideOrders.value.length }
-  for (const order of sideOrders.value) counts[order.status] = (counts[order.status] || 0) + 1
+  for (const order of sideOrders.value) counts[order.displayStatus] = (counts[order.displayStatus] || 0) + 1
   return counts
 })
 const filteredOrders = computed(() => orderTab.value === 'all' ? sideOrders.value
-  : sideOrders.value.filter(order => order.status === orderTab.value))
+  : sideOrders.value.filter(order => order.displayStatus === orderTab.value))
 const orderEmpty = computed(() => {
   if (orderTab.value !== 'all') return { icon: '⌕', title: '暂无' + orderNames[orderTab.value] + '订单', text: '可以切换状态查看其他订单' }
   return orderSide.value === 'sell'
@@ -263,13 +273,13 @@ function navigate(target) {
 
 function allowedPage(target) {
   if (
-    ['orders', 'publish', 'admin', 'profile', 'messages', 'favorites', 'mine'].includes(target) &&
+    ['orders', 'publish', 'admin', 'profile', 'messages', 'favorites', 'mine', 'todos', 'wanted'].includes(target) &&
     !requireLogin()
   )
     return
-  if (['mine', 'publish', 'orders', 'favorites'].includes(target) && !studentView.value) return
-  if (target === 'orders' && !canReadTrades.value) {
-    ElMessage.info('完成学生认证后即可查看交易订单')
+  if (['mine', 'publish', 'orders', 'favorites', 'todos', 'wanted'].includes(target) && !studentView.value) return
+  if (['orders', 'todos', 'wanted'].includes(target) && !canReadTrades.value) {
+    ElMessage.info('完成学生认证后即可使用校园交易功能')
     target = 'profile'
   }
   if (target === 'admin' && !canGovern.value) return
@@ -322,6 +332,8 @@ function applyFilters() {
   const params = { q: query.value.trim(), category: activeCategory.value, minPrice: minPrice.value,
     maxPrice: maxPrice.value, condition: condition.value, delivery: delivery.value,
     sort: sortBy.value === 'newest' ? '' : sortBy.value }
+  if (marketQuery.value.exactTitle === 'true' && params.q === marketQuery.value.q &&
+      params.category === marketQuery.value.category) params.exactTitle = 'true'
   const queryParams = Object.fromEntries(Object.entries(params).filter(([, value]) => value !== ''))
   const location = { name: 'home', query: queryParams }
   if (router.resolve(location).fullPath === route.fullPath) {
@@ -385,20 +397,14 @@ function openOrderDetail(order) {
   showOrderDetail.value = true
 }
 
-function buyAgain(order) {
+function findSimilar(order) {
   showOrderDetail.value = false
-  openItem({ id: order.itemId })
+  router.push({ name: 'home', query: { q: order.itemTitle, category: order.itemCategoryId, exactTitle: 'true' } })
 }
 
 // 卖家商品管理页：点“查看”时按公开详情渲染，已下架/冻结的商品没有公开详情。
-async function openOwnItem(id) {
-  try {
-    const detail = await api.getItem(id)
-    openItem(marketItem(detail), detail)
-  } catch (error) {
-    if (error.status === 404) ElMessage.info('该商品当前不在售，无法预览')
-    else reportError(error)
-  }
+function openOwnItem(id) {
+  openItem({ id })
 }
 
 // 售后处理完成后直接跳到订单详情，卖家可继续确认实物退回或查看交付记录。
@@ -445,6 +451,16 @@ async function toggleFavorite(item) {
   } finally {
     if (session === sessionRevision) busy.value = false
   }
+}
+
+async function changePriceAlerts(row, enabled) {
+  const session = sessionRevision
+  busy.value = true
+  try {
+    await api.request('/items/' + row.itemId + '/favorite?enabled=' + enabled, { method: 'PUT' })
+    if (session === sessionRevision) await loadFavorites()
+  } catch (e) { if (session === sessionRevision) reportError(e) }
+  finally { if (session === sessionRevision) busy.value = false }
 }
 
 async function startConsultation(item) {
@@ -566,11 +582,14 @@ function participantName(nickname, id) {
 }
 
 function orderProgress(order) {
+  if (order.reschedule) return order.reschedule.requester === user.value?.id ? '等对方确认改期' : '等我确认改期'
+  if (order.displayStatus === 'NEGOTIATING') return order.statusLabel
   const actions = order.allowedActions || []
   if (actions.includes('AGREE_TERMINATION')) return '等我回应终止申请'
   if (actions.includes('WITHDRAW_TERMINATION')) return '等对方回应取消申请'
   if (actions.includes('ACCEPT')) return '等我接单'
   if (actions.includes('HANDOVER')) return '等我登记交付'
+  if (actions.includes('HANDOVER_CODE')) return '验货后向卖家出示确认码'
   if (actions.includes('COMPLETE')) return '等我确认收货'
   if (actions.includes('ACCEPT_RETURN')) return '等我处理退货'
   if (actions.includes('RECEIVE_RETURN')) return '等我确认退回实物'
@@ -579,13 +598,26 @@ function orderProgress(order) {
   return order.statusLabel
 }
 
+const tradeEventNames = { REQUESTED: '申请取消订单', WITHDRAWN: '撤回取消申请', AGREED: '同意取消，订单已结束', PAID: '登记线下收款',
+  PROPOSAL_SENT: '提出改期', PROPOSAL_ACCEPTED: '同意改期', PROPOSAL_DECLINED: '拒绝改期', PROPOSAL_CLOSED: '结束了本次改期提议' }
+const eventTime = value => value?.replace('T', ' ').slice(0, 19)
+
 function orderRow(record) {
+  const negotiating = pendingNegotiation(record)
+  const displayStatus = negotiating ? 'NEGOTIATING' : record.status
+  const requesterRole = record.terminationRequester === record.buyerId ? '买家' : '卖家'
+  const responderRole = requesterRole === '买家' ? '卖家' : '买家'
   return {
     ...record,
     title: record.itemTitle || '商品 ' + record.itemId,
     amount: Number(record.price),
-    statusLabel: orderNames[record.status] || record.status,
-    statusType: record.status === 'COMPLETED' ? 'success' : 'info',
+    displayStatus,
+    statusLabel: orderNames[displayStatus] || displayStatus,
+    statusType: negotiating ? 'warning' : record.status === 'COMPLETED' ? 'success' : 'info',
+    negotiationHint: negotiating && (record.terminationRequester === user.value?.id
+      ? '等待' + responderRole + '处理，你可以撤回申请。'
+      : requesterRole + '申请取消，你可以与对方沟通或同意取消。'),
+    paidAt: record.tradeEvents?.find(event => event.action === 'PAID')?.recordedAt,
     buyer: participantName(record.buyerNickname, record.buyerId),
     seller: participantName(record.sellerNickname, record.sellerId),
     delivery: deliveryMethods[record.deliveryMethod] || '尚未约定',
@@ -631,14 +663,25 @@ async function loadList(target) {
   }
 }
 
-function startOrder() {
+const checkoutItem = ref(null)
+async function startOrder() {
   if (!requireLogin()) return
   if (user.value.role !== 'STUDENT' || user.value.verificationStatus !== 'VERIFIED') {
     ElMessage.warning('下单前请先完成学生认证')
     navigate('profile')
     return
   }
-  buying.value = true
+  const item = selectedItem.value
+  const buyer = user.value.id
+  try {
+    const offers = await api.request('/price-offers/' + item.id)
+    if (item !== selectedItem.value || buyer !== user.value?.id || page.value !== 'detail') return
+    const agreement = offers.find(row => row.status === 'ACCEPTED')
+    checkoutItem.value = { ...item, price: agreement?.amount ?? item.price }
+    buying.value = true
+  } catch (error) {
+    reportError(error)
+  }
 }
 
 function orderCreated(order) {
@@ -704,6 +747,7 @@ function marketItem(item) {
     title: item.title,
     description: item.description,
     price: Number(item.price),
+    minimumOfferPrice: item.minimumOfferPrice,
     category: categoryName(item.categoryId),
     delivery: deliveryMethods[item.deliveryMethod] || '交付方式尚未约定',
     sellerRating: item.sellerReviewCount > 0 && item.sellerAverageRating != null
@@ -836,6 +880,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           <button v-if="canGovern" :class="{ active: page === 'admin' }" @click="navigate('admin')">
             治理工作台
           </button>
+          <button v-if="studentView" :class="{ active: page === 'wanted' }" @click="navigate('wanted')">校园求购</button>
         </nav>
         <div class="top-actions">
           <button
@@ -860,6 +905,8 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item @click="navigate('profile')">个人中心</el-dropdown-item>
+                <el-dropdown-item v-if="studentView" @click="navigate('todos')">我的待办</el-dropdown-item>
+                <el-dropdown-item v-if="studentView" class="mobile-wanted-link" @click="navigate('wanted')">校园求购</el-dropdown-item>
                 <el-dropdown-item v-if="studentView" @click="navigate('mine')">我的商品</el-dropdown-item>
                 <el-dropdown-item v-if="studentView" @click="navigate('favorites')">我的收藏</el-dropdown-item>
                 <el-dropdown-item v-if="canGovern" @click="navigate('admin')">
@@ -889,7 +936,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
         <el-button @click="loadList(page)">重试</el-button>
       </el-alert>
       <template v-if="page === 'home'">
-        <section class="collection-intro" :class="{ 'with-feature': featured }">
+        <section class="collection-intro" :class="{ 'with-feature': featured.length }">
           <div class="collection-copy">
             <h1>校园选物<span aria-hidden="true">.</span></h1>
             <p>逛逛同学们正在转让的教材、数码和生活好物。</p>
@@ -899,14 +946,8 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
               <button type="submit">搜索</button>
             </form>
           </div>
-          <button v-if="featured" class="feature-product" @click="openItem(featured)">
-            <img :src="covers[featured.id]" :alt="featured.title" @error="delete covers[featured.id]" />
-            <span class="feature-caption">
-              <small>本期选物 · {{ featured.category }}</small>
-              <strong>{{ featured.title }}</strong>
-              <span>¥{{ featured.price.toLocaleString() }} <el-icon><Right /></el-icon></span>
-            </span>
-          </button>
+          <FeaturedCarousel v-if="featured.length" :items="featured" :covers="covers"
+                            @open="openItem" @image-error="id => delete covers[id]" />
         </section>
         <section class="collection-market">
           <nav class="collection-categories" aria-label="商品分类">
@@ -915,7 +956,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           </nav>
           <section class="listing">
             <div class="section-toolbar">
-              <h2>{{ appliedQuery ? '“' + appliedQuery + '”的搜索结果' : activeCategory ? categoryName(activeCategory) : '在售好物' }} <small>{{ marketTotal }} 件</small></h2>
+              <h2>{{ marketQuery.exactTitle === 'true' ? '“' + appliedQuery + '”的在售同款' : appliedQuery ? '“' + appliedQuery + '”的搜索结果' : activeCategory ? categoryName(activeCategory) : '在售好物' }} <small>{{ marketTotal }} 件</small></h2>
               <el-select v-model="sortBy" aria-label="商品排序" class="sort-select" @change="applyFilters">
                 <el-option label="最新发布" value="newest" />
                 <el-option label="价格最低" value="priceAsc" />
@@ -940,8 +981,12 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
             <div v-else-if="loading" class="empty-state">正在寻找好物…</div>
             <div v-else-if="!items.length" class="empty-state">
               <div class="empty-icon">⌕</div>
-              <h3>暂时没有找到相关商品</h3>
-              <p>换个关键词，或看看其他分类吧</p>
+              <h3>{{ marketQuery.exactTitle === 'true' ? '当前条件下没有在售同款' : '暂时没有找到相关商品' }}</h3>
+              <p>{{ marketQuery.exactTitle === 'true' ? '可以看看这个分类里的其他在售商品。' : '换个关键词，或看看其他分类吧' }}</p>
+              <RestockSubscriptions v-if="canStartTrade && marketQuery.exactTitle === 'true' && marketQuery.q && marketQuery.category"
+                                    :key="JSON.stringify([user.id, marketQuery])" :title="marketQuery.q" :category-id="marketQuery.category"
+                                    :initial-max-price="marketQuery.maxPrice" editable @expired="reportError" />
+              <el-button v-if="marketQuery.exactTitle === 'true' && activeCategory" type="primary" @click="router.push({ name: 'home', query: { category: activeCategory } })">查看同分类商品</el-button>
               <el-button @click="resetFilters">查看全部</el-button>
             </div>
             <div v-else class="item-grid">
@@ -1033,6 +1078,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
                   <el-icon><ArrowRight /></el-icon>
                 </el-button>
               </div>
+              <PriceOffers v-if="canReadTrades" :key="user.id + selectedItem.id" :item="selectedItem" :user-id="user.id" :can-act="canStartTrade" @expired="reportError" />
               <div class="detail-actions">
                 <el-button v-if="!user || canStartTrade || (canReadTrades && favoriteIds.has(selectedItem.id))" size="large" @click="toggleFavorite(selectedItem)">
                   <el-icon>
@@ -1067,6 +1113,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
       </template>
 
       <template v-else-if="page === 'favorites'">
+        <RestockSubscriptions v-if="canReadTrades" :key="user.id" :editable="canStartTrade" :categories="categoryRows" @expired="reportError" />
         <div class="split-title"><h2>收藏记录</h2><el-button :loading="favoriteLoading" @click="loadFavorites">刷新收藏</el-button></div>
         <el-alert v-if="favoriteError" :title="favoriteError" type="error" :closable="false">
           <el-button v-if="user.role === 'STUDENT' && user.verificationStatus !== 'VERIFIED'" link @click="navigate('profile')">查看认证进度</el-button>
@@ -1083,6 +1130,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
             </template>
             <div v-else class="item-body"><h3>商品暂不可查看</h3><el-tag>{{ statusNames[row.status] || '不可用' }}</el-tag></div>
             <div class="item-body"><small>收藏于 {{ displayTime(row.createdAt) }}</small> <el-button link :disabled="busy" @click="toggleFavorite({ id: row.itemId })">移除收藏</el-button></div>
+            <div class="item-body"><el-switch :model-value="row.priceAlerts" active-text="降价提醒" :disabled="busy || (!row.priceAlerts && !row.item)" @change="enabled => changePriceAlerts(row, enabled)" /></div>
           </article>
         </div>
         <div v-else class="empty-state">
@@ -1093,12 +1141,14 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
         </div>
       </template>
 
+      <TradeTodos v-else-if="page === 'todos'" :key="user.id" :can-publish="canStartTrade" @order="openNotifiedOrder" @edit="openEditItem" @item="openOwnItem" @expired="reportError" />
+      <WantedBoard v-else-if="page === 'wanted'" :key="user.id" :can-publish="canStartTrade" @item="openOwnItem" @expired="reportError" />
       <MarketEditor
         v-else-if="page === 'publish'"
         :user="user"
         :categories="categoryRows"
         :status-names="statusNames"
-        :key="publishEditId"
+        :key="JSON.stringify([user?.id, publishEditId])"
         :edit-item-id="publishEditId"
         @profile="navigate('profile')"
       />
@@ -1112,7 +1162,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           <button v-if="canReadTrades" :class="{ active: messageTab === 'consultations' }" @click="messageTab = 'consultations'">商品咨询</button>
         </div>
         <NotificationCenter v-if="messageTab === 'notices'" :key="user.id" :admin="user.role === 'ADMIN'"
-                            @open-order="openNotifiedOrder" @changed="refreshMessageBadge" />
+                            @open-order="openNotifiedOrder" @open-item="openOwnItem" @changed="refreshMessageBadge" />
         <NoticeInbox v-else-if="messageTab === 'records'" :key="user.id" @open-order="openNotifiedOrder"
                      @supplement="id => router.push({ name: 'profile', query: { supplement: id } })" />
         <ConsultationInbox v-else :key="user.id" :user-id="user.id" :initial="initialConsultation" @expired="reportError" />
@@ -1158,7 +1208,8 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
               <span>订单号 {{ order.id }}</span>
               <h3>{{ order.title }}</h3>
               <small>{{ order.date }} · {{ order.delivery }}</small>
-              <small v-if="order.status === 'PENDING_HANDOVER'">
+              <small v-if="order.negotiationHint">{{ order.negotiationHint }}</small>
+              <small v-else-if="order.status === 'PENDING_HANDOVER'">
                 已确认的交付约定：{{ displayTime(order.agreedDeliveryTime) || '时间待定' }} ·
                 {{ order.agreedDeliveryPlace || '地点待定' }}
               </small>
@@ -1166,8 +1217,8 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
             <strong>¥{{ order.amount.toLocaleString() }}</strong>
             <el-tag :type="order.statusType" effect="plain">{{ orderProgress(order) }}</el-tag>
             <el-button type="primary" plain @click="openOrderDetail(order)">查看详情</el-button>
-            <el-button v-if="orderSide === 'buy' && isCompletedOrder(order)" text @click="buyAgain(order)">
-              再次购买
+            <el-button v-if="orderSide === 'buy' && isCompletedOrder(order)" text @click="findSimilar(order)">
+              找同款
             </el-button>
           </article>
         </section>
@@ -1198,6 +1249,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
                       <small>{{ row.category }} · ¥{{ row.price }}</small>
                       <small>{{ conditions[row.itemCondition] || '成色未填写' }} · {{ deliveryMethods[row.deliveryMethod] || '交付方式未填写' }}</small>
                       <small>{{ row.description }}</small>
+                      <ReviewComparison v-if="!row.claimedBy || row.claimedBy === user.id" :key="row.id + ':' + row.version" :item="row" :category-name="categoryName" />
                     </span>
                   </div>
                 </template>
@@ -1295,7 +1347,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
       </button>
     </el-dialog>
 
-    <OrderAppointment v-if="buying && selectedItem && user" :key="user.id + selectedItem.id" :item="selectedItem" :user-id="user.id" @close="buying = false" @created="orderCreated" @expired="reportError" />
+    <OrderAppointment v-if="buying && checkoutItem && user" :key="user.id + checkoutItem.id" :item="checkoutItem" :user-id="user.id" @close="buying = false" @created="orderCreated" @expired="reportError" />
     <el-dialog :model-value="Boolean(negotiationId)" title="协商取消订单" class="negotiation-dialog"
       width="min(520px, calc(100vw - 24px))" align-center append-to-body
       @update:model-value="value => { if (!value) negotiationId = null }">
@@ -1330,6 +1382,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
             <el-tag :type="selectedOrder.statusType" effect="plain">
               {{ selectedOrder.statusLabel }}
             </el-tag>
+            <p v-if="selectedOrder.negotiationHint" class="negotiation-hint">{{ selectedOrder.negotiationHint }}</p>
           </div>
         </div>
         <dl class="order-detail-grid">
@@ -1367,10 +1420,20 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           </div>
           <div>
             <dt>线下收款</dt>
-            <dd>{{ selectedOrder.paidOffline ? '卖家已登记收款' : '尚未登记收款' }}</dd>
+            <dd>{{ selectedOrder.paidOffline ? '卖家已登记收款' : '尚未登记收款' }}<small v-if="selectedOrder.paidAt" class="payment-time">{{ eventTime(selectedOrder.paidAt) }}</small></dd>
           </div>
         </dl>
         <OrderActions :key="selectedOrder.id" :order="selectedOrder" :user-id="user.id" @negotiate="negotiationId = selectedOrder.id" @refresh="loadList('orders')" @busy="orderSaving = $event" @expired="reportError" />
+        <section v-if="selectedOrder.tradeEvents?.length" class="order-trade-history" aria-label="订单操作记录">
+          <h4>订单操作记录</h4>
+          <ol>
+            <li v-for="event in selectedOrder.tradeEvents" :key="event.id">
+              <time :datetime="event.recordedAt">{{ eventTime(event.recordedAt) }}</time>
+              <span>{{ event.actorId === selectedOrder.buyerId ? '买家' : '卖家' }}{{ tradeEventNames[event.action] }}</span>
+              <p v-if="event.detail">{{ event.detail }}</p>
+            </li>
+          </ol>
+        </section>
       </div>
       <template #footer>
         <el-button :disabled="orderSaving" @click="closeOrderDetail">关闭</el-button>

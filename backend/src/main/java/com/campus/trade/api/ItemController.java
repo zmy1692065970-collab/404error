@@ -27,6 +27,7 @@ public class ItemController {
     @GetMapping("/items")
     public ApiResponse<?> search(
             @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "false") boolean exactTitle,
             @RequestParam(required = false) String category,
             @RequestParam(required = false) BigDecimal minPrice,
             @RequestParam(required = false) BigDecimal maxPrice,
@@ -35,7 +36,7 @@ public class ItemController {
             @RequestParam(defaultValue = "newest") String sort,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer pageSize) {
-        var filters = new MarketSearch(q, category, minPrice, maxPrice, condition, delivery, sort);
+        var filters = new MarketSearch(q, category, minPrice, maxPrice, condition, delivery, sort, exactTitle);
         // 未指定分页的旧客户端继续读取商品数组。
         if (page == null && pageSize == null) return ApiResponse.ok(service.search(filters));
         return ApiResponse.ok(service.searchPage(filters, page == null ? 1 : page, pageSize == null ? 10 : pageSize));
@@ -88,6 +89,12 @@ public class ItemController {
     @DeleteMapping("/items/{id}/favorite")
     public ApiResponse<?> unfav(Authentication a, @PathVariable String id) {
         service.unfavorite(a.getName(), id);
+        return ApiResponse.ok();
+    }
+
+    @PutMapping("/items/{id}/favorite")
+    public ApiResponse<?> priceAlerts(Authentication a, @PathVariable String id, @RequestParam boolean enabled) {
+        service.setPriceAlerts(a.getName(), id, enabled);
         return ApiResponse.ok();
     }
 

@@ -68,6 +68,27 @@ public class OrderController {
         return ApiResponse.ok(orders.markPaid(actor.getName(), id));
     }
 
+    @PostMapping("/{id}/reschedules")
+    public ApiResponse<?> reschedule(Authentication actor, @PathVariable String id,
+            @Valid @RequestBody AcceptOrderRequest request) {
+        return ApiResponse.ok(orders.proposeReschedule(actor.getName(), id, request));
+    }
+
+    @PostMapping("/{id}/reschedules/{proposalId}/accept")
+    public ApiResponse<?> acceptReschedule(Authentication actor, @PathVariable String id, @PathVariable String proposalId) {
+        return ApiResponse.ok(orders.answerReschedule(actor.getName(), id, proposalId, true));
+    }
+
+    @PostMapping("/{id}/reschedules/{proposalId}/decline")
+    public ApiResponse<?> declineReschedule(Authentication actor, @PathVariable String id, @PathVariable String proposalId) {
+        return ApiResponse.ok(orders.answerReschedule(actor.getName(), id, proposalId, false));
+    }
+
+    @PostMapping("/{id}/handover-code")
+    public ApiResponse<?> issueHandoverCode(Authentication actor, @PathVariable String id) {
+        return ApiResponse.ok(orders.issueHandoverCode(actor.getName(), id));
+    }
+
     @PostMapping({"/{id}/handover", "/{id}/deliveries"})
     public ApiResponse<?> handover(
             Authentication actor,

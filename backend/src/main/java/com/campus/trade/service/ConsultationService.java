@@ -24,17 +24,22 @@ import java.util.UUID;
 @Service
 public class ConsultationService {
     public record Summary(String id, String itemId, String itemTitle, String peerNickname,
-                          LocalDateTime updatedAt) {}
+                          LocalDateTime updatedAt, long unreadCount, String lastMessage) {}
     public record Message(String id, String senderId, String content, LocalDateTime createdAt) {}
 
     private static final String SUMMARIES = """
-            SELECT c.id, c.item_id, c.item_title, peer.nickname, c.updated_at
+            SELECT c.id, c.item_id, c.item_title, peer.nickname, c.updated_at,
+              (SELECT count(*) FROM consultation_message m WHERE m.consultation_id=c.id
+               AND m.sender_id=peer.id AND NOT m.recipient_read) AS unread_count,
+              (SELECT m.content FROM consultation_message m WHERE m.consultation_id=c.id
+               ORDER BY m.id DESC LIMIT 1) AS last_message
             FROM consultation c JOIN user_account peer
               ON peer.id = CASE WHEN c.buyer_id = ? THEN c.seller_id ELSE c.buyer_id END
             """;
     private static final RowMapper<Summary> SUMMARY = (row, index) -> new Summary(
             row.getString("id"), row.getString("item_id"), row.getString("item_title"),
-            row.getString("nickname"), row.getObject("updated_at", LocalDateTime.class));
+            row.getString("nickname"), row.getObject("updated_at", LocalDateTime.class),
+            row.getLong("unread_count"), row.getString("last_message"));
 
     private final OrderRepository orders;
     private final ItemRepository items;
@@ -110,6 +115,14 @@ public class ConsultationService {
                 WHERE consultation_id = ? ORDER BY id
                 """, (row, index) -> new Message(row.getString("id"), row.getString("sender_id"),
                 row.getString("content"), row.getObject("created_at", LocalDateTime.class)), id);
+    }
+
+    @Transactional
+    public void markRead(String user, String id, long through) {
+        if (db.queryForList(PARTICIPANT, String.class, id, user, user).isEmpty())
+            throw BusinessError.missing("咨询不存在或不可见");
+        db.update("UPDATE consultation_message SET recipient_read=true WHERE consultation_id=? AND sender_id<>? AND id<=? AND NOT recipient_read",
+                id, user, through);
     }
 
     @Transactional

@@ -5,6 +5,7 @@ import com.campus.trade.domain.*;
 import com.campus.trade.repo.*;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -22,14 +23,18 @@ public class OrderService {
     private static final Set<OrderStatus> PAYMENT_RECORDABLE = EnumSet.of(
             OrderStatus.PENDING_SELLER_CONFIRM, OrderStatus.PENDING_HANDOVER, OrderStatus.COMPLETED);
     private final StateHistory history;
+    private final com.campus.trade.notify.OutboxWriter notices;
     private final RestorationService restoration;
     private final org.springframework.jdbc.core.JdbcTemplate db;
     private final ItemRepository items;
     private final OrderRepository orders;
+    private final PriceOffers priceOffers;
     private final HandoverRepository handovers;
     private final ReviewRepository reviews;
     private final UserRepository users;
     private final HandoverEvidence evidence;
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+    private final PasswordEncoder codeEncoder;
     private final TransactionTemplate expiryTransaction;
     private final long reviewDays;
     private final long timeoutHours;
@@ -37,25 +42,31 @@ public class OrderService {
     public OrderService(
             ItemRepository items,
             OrderRepository orders,
+            PriceOffers priceOffers,
             HandoverRepository handovers,
             StateHistory history,
+            com.campus.trade.notify.OutboxWriter notices,
             RestorationService restoration,
             org.springframework.jdbc.core.JdbcTemplate db,
             ReviewRepository reviews,
             UserRepository users,
             HandoverEvidence evidence,
+            PasswordEncoder codeEncoder,
             PlatformTransactionManager transactions,
             @Value("${review.window-days:7}") long reviewDays,
             @Value("${order.confirm-timeout-hours:24}") long timeoutHours) {
         this.items = items;
         this.orders = orders;
+        this.priceOffers = priceOffers;
         this.handovers = handovers;
         this.history = history;
+        this.notices = notices;
         this.restoration = restoration;
         this.db = db;
         this.reviews = reviews;
         this.users = users;
         this.evidence = evidence;
+        this.codeEncoder = codeEncoder;
         this.reviewDays = reviewDays;
         this.timeoutHours = timeoutHours;
         this.expiryTransaction = new TransactionTemplate(transactions);
@@ -77,7 +88,10 @@ public class OrderService {
         order.setItemId(id);
         order.setBuyerId(buyer);
         order.setSellerId(item.getSellerId());
-        order.setPrice(item.getPrice());
+        var price = priceOffers.checkoutPrice(item, buyer);
+        if (request.expectedPrice() != null && request.expectedPrice().compareTo(price) != 0)
+            throw BusinessError.conflict("成交价已变更，请刷新商品并重新确认");
+        order.setPrice(price);
         order.setRemark(request.remark());
         order.setDeliveryMethod(item.getDeliveryMethod());
         order.setAgreedDeliveryTime(request.agreedDeliveryTime());
@@ -103,6 +117,7 @@ public class OrderService {
             participantIds.add(order.getSellerId());
             byId.put(order.getId(), order);
         }
+        loadTradeEvents(byId);
         var participants = users.publicProfiles(participantIds);
         handovers
                 .findByOrderIdIn(byId.keySet())
@@ -123,6 +138,7 @@ public class OrderService {
             if (item != null) {
                 order.setAwaitingPhysicalReturn(order.getId().equals(item.getReturnHoldOrderId()));
                 order.setItemTitle(item.getTitle());
+                order.setItemCategoryId(item.getCategoryId());
                 order.setItemFrozen(item.getStatus() == ItemStatus.FROZEN);
             }
             var buyer = participants.get(order.getBuyerId());
@@ -136,12 +152,41 @@ public class OrderService {
         return result;
     }
 
+    private void loadTradeEvents(Map<String, OrderTicket> byId) {
+        var query = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(db);
+        query.query("""
+                SELECT id, entity_id, actor_id, created_at, CASE WHEN entity_type='RESCHEDULE' THEN reason END AS detail,
+                       CASE entity_type WHEN 'OFFLINE_PAYMENT' THEN 'PAID'
+                                        WHEN 'ORDER' THEN 'AGREED' ELSE next_state END AS action
+                FROM state_transition_log
+                WHERE entity_id IN (:ids) AND (
+                    entity_type = 'RESCHEDULE' OR
+                    (entity_type = 'TERMINATION' AND next_state IN ('REQUESTED', 'WITHDRAWN')) OR
+                    (entity_type = 'OFFLINE_PAYMENT' AND next_state = 'RECORDED') OR
+                    (entity_type = 'ORDER' AND previous_state = 'PENDING_HANDOVER'
+                     AND next_state = 'CANCELLED' AND reason = '双方同意终止交易'))
+                ORDER BY id
+                """, Map.of("ids", byId.keySet()), rs -> {
+            var order = byId.get(rs.getString("entity_id"));
+            order.getTradeEvents().add(new OrderTicket.TradeEvent(rs.getLong("id"),
+                    rs.getString("action"), rs.getString("actor_id"),
+                    rs.getObject("created_at", LocalDateTime.class), rs.getString("detail")));
+        });
+    }
+
     private List<String> actions(OrderTicket order, boolean seller, LocalDateTime now) {
         List<String> result = new ArrayList<>();
         switch (order.getStatus()) {
             case PENDING_SELLER_CONFIRM ->
                     result.addAll(seller ? List.of("ACCEPT", "REJECT") : List.of("CANCEL"));
             case PENDING_HANDOVER -> {
+                if (order.getHandover() == null && order.getTerminationRequester() == null) {
+                    if (!seller && order.getDeliveryMethod() == DeliveryMethod.IN_PERSON) result.add("HANDOVER_CODE");
+                    var proposal = order.getReschedule();
+                    if (proposal == null) result.add("RESCHEDULE");
+                    else if (!proposal.getRequester().equals(seller ? order.getSellerId() : order.getBuyerId()))
+                        result.addAll(List.of("ACCEPT_RESCHEDULE", "DECLINE_RESCHEDULE"));
+                }
                 if (seller && order.getHandover() == null && order.getTerminationRequester() == null) result.add("HANDOVER");
                 if (!seller && order.getHandover() != null) {
                     if (!order.isManualReview() && !order.isItemFrozen()) result.add("COMPLETE");
@@ -223,6 +268,32 @@ public class OrderService {
     }
 
     /** 每条候选订单使用独立短事务；条件更新在竞争写入后重新检查状态及截止时间。 */
+    public void remindUpcomingHandovers(LocalDateTime now) {
+        var until = now.plusMinutes(30);
+        var ids = db.queryForList("""
+                SELECT id FROM order_ticket o WHERE status='PENDING_HANDOVER' AND NOT delivery_reminder_sent
+                  AND termination_requester IS NULL AND agreed_delivery_time > ? AND agreed_delivery_time <= ?
+                  AND NOT EXISTS (SELECT 1 FROM handover_record h WHERE h.order_id=o.id)
+                ORDER BY agreed_delivery_time, id
+                """, String.class, now, until);
+        for (var id : ids) {
+            expiryTransaction.executeWithoutResult(tx -> {
+                var order = locked(id);
+                var time = order.getAgreedDeliveryTime();
+                if (order.getStatus() != OrderStatus.PENDING_HANDOVER || order.isDeliveryReminderSent()
+                        || order.getTerminationRequester() != null || time == null || !time.isAfter(now)
+                        || time.isAfter(until) || handovers.findByOrderId(id).isPresent()) return;
+                var item = items.findById(order.getItemId()).orElseThrow();
+                String text = item.getTitle() + " · " + time.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                        + " · " + Objects.toString(order.getAgreedDeliveryPlace(), "地点待定");
+                String occurrence = UUID.randomUUID().toString();
+                for (String recipient : List.of(order.getBuyerId(), order.getSellerId()))
+                    notices.notifyOnce("HANDOVER_REMINDER", "ORDER", id, recipient, occurrence, "即将到约定交付时间", text);
+                order.setDeliveryReminderSent(true);
+            });
+        }
+    }
+
     public int cancelExpired() {
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime deadline = now.minusHours(timeoutHours);
@@ -253,7 +324,40 @@ public class OrderService {
         return true;
     }
 
+    public record HandoverCode(String code, LocalDateTime expiresAt) {}
+
     @Transactional
+    public HandoverCode issueHandoverCode(String user, String id) {
+        OrderTicket order = locked(id);
+        if (!user.equals(order.getBuyerId())) throw BusinessError.forbidden("只有买家可生成当面交付确认码");
+        requireState(order, OrderStatus.PENDING_HANDOVER);
+        if (order.getDeliveryMethod() != DeliveryMethod.IN_PERSON || order.getTerminationRequester() != null
+                || handovers.findByOrderId(id).isPresent()) throw BusinessError.conflict("当前订单无法生成当面交付确认码");
+        String code = String.format(Locale.ROOT, "%08d", RANDOM.nextInt(100_000_000));
+        LocalDateTime expiresAt = LocalDateTime.now().plusMinutes(10);
+        order.setHandoverCodeHash(codeEncoder.encode(id + code));
+        order.setHandoverCodeExpiry(expiresAt);
+        order.setHandoverCodeAttempts(0);
+        return new HandoverCode(code, expiresAt);
+    }
+
+    private static class WrongHandoverCode extends BusinessError {
+        WrongHandoverCode() { super(400, "RULE_VIOLATION", "确认码错误，请向买家核对或请买家重新生成"); }
+    }
+
+    private void checkHandoverCode(OrderTicket order, String code) {
+        if (order.getHandoverCodeHash() == null || !LocalDateTime.now().isBefore(order.getHandoverCodeExpiry()))
+            throw BusinessError.conflict("请买家验货后生成新的确认码");
+        if (code == null || !code.matches("[0-9]{8}")) throw BusinessError.input("请输入买家提供的 8 位确认码");
+        if (!codeEncoder.matches(order.getId() + code, order.getHandoverCodeHash())) {
+            order.setHandoverCodeAttempts(order.getHandoverCodeAttempts() + 1);
+            if (order.getHandoverCodeAttempts() >= 5) order.invalidateHandoverCode();
+            throw new WrongHandoverCode();
+        }
+    }
+
+    // 错码只提交尝试次数。交付、凭证关联和正确确认码的核销仍在同一事务内回滚。
+    @Transactional(noRollbackFor = WrongHandoverCode.class)
     public HandoverRecord handover(String user, String id, HandoverRequest request) {
         OrderTicket order = locked(id);
         requireSeller(user, order);
@@ -262,15 +366,18 @@ public class OrderService {
             throw BusinessError.conflict("订单当前无法登记交付");
         if (order.getTerminationRequester() != null)
             throw BusinessError.conflict("正在协商取消订单，申请人撤回后才能登记交付");
-        var method =
-                request.deliveryMethod() == null
-                        ? order.getDeliveryMethod()
-                        : request.deliveryMethod();
+        var method = order.getDeliveryMethod();
+        if (request.deliveryMethod() != null && request.deliveryMethod() != method)
+            throw BusinessError.input("请按订单约定的方式登记交付");
+        if (method == DeliveryMethod.IN_PERSON) checkHandoverCode(order, request.confirmationCode());
         HandoverRecord record =
                 handovers.saveAndFlush(
                         new HandoverRecord(
                                 id, request.actualDeliveryTime(), request.deliveryPlace(), method));
         evidence.attach(id, request.evidenceIds());
+        order.invalidateHandoverCode();
+        if (order.getReschedule() != null) recordReschedule(order, user, "PROPOSAL_CLOSED", "已登记交付，改期提议结束");
+        order.setReschedule(null);
         history.record("HANDOVER", id, null, "RECORDED", user, "卖家登记交付");
         return record;
     }
@@ -343,6 +450,58 @@ public class OrderService {
             throw BusinessError.forbidden("只有交易双方可操作此订单");
     }
 
+    private OrderTicket reschedulableOrder(String actor, String id) {
+        OrderTicket order = locked(id);
+        requireParty(order, actor);
+        requireState(order, OrderStatus.PENDING_HANDOVER);
+        if (order.getTerminationRequester() != null || handovers.findByOrderId(id).isPresent())
+            throw BusinessError.conflict("当前订单无法改期，请查看最新进度");
+        return order;
+    }
+
+    @Transactional
+    public OrderTicket proposeReschedule(String actor, String id, AcceptOrderRequest request) {
+        var order = reschedulableOrder(actor, id);
+        if (order.getReschedule() != null) throw BusinessError.conflict("已有改期提议等待处理");
+        var time = request.agreedDeliveryTime();
+        var place = request.agreedDeliveryPlace();
+        if (time == null || place == null || place.isBlank()) throw BusinessError.input("请填写交付时间和地点");
+        if (!time.isAfter(LocalDateTime.now())) throw BusinessError.input("请选择将来的交付时间");
+        if (time.equals(order.getAgreedDeliveryTime()) && place.trim().equals(order.getAgreedDeliveryPlace()))
+            throw BusinessError.input("请修改交付时间或地点");
+        order.setReschedule(new OrderTicket.Reschedule(UUID.randomUUID().toString(), actor, time, place.trim()));
+        recordReschedule(order, actor, "PROPOSAL_SENT", "收到新的改期提议");
+        return order;
+    }
+
+    private void recordReschedule(OrderTicket order, String actor, String state, String title) {
+        var proposal = order.getReschedule();
+        String detail = "原约定：" + Objects.toString(order.getAgreedDeliveryTime(), "时间待定").replace('T', ' ') + " · " + Objects.toString(order.getAgreedDeliveryPlace(), "地点待定")
+                + "；新提议：" + proposal.getTime().toString().replace('T', ' ') + " · " + proposal.getPlace();
+        history.record("RESCHEDULE", order.getId(), null, state, actor, detail);
+        String recipient = actor.equals(order.getBuyerId()) ? order.getSellerId() : order.getBuyerId();
+        notices.notifyOnce(state, "ORDER", order.getId(), recipient, proposal.getId(), title, "打开订单可查看时间、地点和处理记录。");
+    }
+
+    @Transactional
+    public OrderTicket answerReschedule(String actor, String id, String proposalId, boolean accept) {
+        var order = reschedulableOrder(actor, id);
+        var proposal = order.getReschedule();
+        if (proposal == null || !proposal.getId().equals(proposalId)) throw BusinessError.conflict("这份改期提议已失效");
+        if (actor.equals(proposal.getRequester())) throw BusinessError.forbidden("请等待交易对方回应");
+        recordReschedule(order, actor, accept ? "PROPOSAL_ACCEPTED" : "PROPOSAL_DECLINED",
+                accept ? "对方已同意改期" : "对方已拒绝改期，原约定有效");
+        if (accept) {
+            if (!proposal.getTime().isAfter(LocalDateTime.now())) throw BusinessError.conflict("提议的时间已过，请拒绝后重新约定");
+            order.setAgreedDeliveryTime(proposal.getTime());
+            order.invalidateHandoverCode();
+            order.setDeliveryReminderSent(false);
+            order.setAgreedDeliveryPlace(proposal.getPlace());
+        }
+        order.setReschedule(null);
+        return order;
+    }
+
     @Transactional
     public OrderTicket termination(String actor, String id, String reason, boolean agree) {
         OrderTicket order = locked(id);
@@ -355,6 +514,9 @@ public class OrderService {
         } else {
             if (order.getTerminationRequester() != null) throw BusinessError.conflict("已发起终止申请");
             order.setTerminationRequester(actor);
+            order.invalidateHandoverCode();
+            if (order.getReschedule() != null) recordReschedule(order, actor, "PROPOSAL_CLOSED", "订单进入取消协商，改期提议结束");
+            order.setReschedule(null);
             order.setTerminationReason(reason);
             history.record("TERMINATION", id, null, "REQUESTED", actor, reason);
         }

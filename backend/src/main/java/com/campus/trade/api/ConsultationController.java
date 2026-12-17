@@ -44,4 +44,10 @@ public class ConsultationController {
             @Valid @RequestBody MessageRequest request) {
         return ApiResponse.ok(consultations.send(auth.getName(), id, request.content()));
     }
+
+    @PutMapping("/{id}/read/{through}")
+    public ApiResponse<?> read(Authentication auth, @PathVariable String id, @PathVariable long through) {
+        consultations.markRead(auth.getName(), id, through);
+        return ApiResponse.ok();
+    }
 }

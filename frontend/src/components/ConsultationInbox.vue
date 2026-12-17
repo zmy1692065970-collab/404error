@@ -5,7 +5,7 @@
  * 1) focused=false —— 消息中心的「商品咨询」标签页：左侧会话列表 + 右侧气泡对话（本次改版）。
  * 2) focused=true  —— 订单协商弹窗里的紧凑聊天窗（沿用原协商面板结构与样式，勿改动其类名）。
  *
- * 两种模式共用 loadList / loadMessages / send；focused 模式每 3 秒轮询并自动滚动到底部。
+ * 两种模式都定时更新当前会话，回看历史时保留阅读位置。
  */
 import { onMounted, onBeforeUnmount, nextTick, ref } from 'vue'
 import { ArrowRight, ChatDotRound, Warning } from '@element-plus/icons-vue'
@@ -17,7 +17,10 @@ const threads = ref([])
 const active = ref(props.initial || null)
 const messages = ref([])
 const historyList = ref(null)
+const hasNewMessages = ref(false)
 const draft = ref('')
+const drafts = new Map()
+const readThrough = new Map()
 const listError = ref('')
 const messageError = ref('')
 const sendError = ref('')
@@ -66,38 +69,60 @@ async function loadList() {
   }
 }
 
-async function loadMessages() {
+function nearBottom(list) {
+  return list.scrollHeight - list.scrollTop - list.clientHeight < 32
+}
+
+function showLatest() {
+  const list = historyList.value
+  if (list) list.scrollTop = list.scrollHeight
+  hasNewMessages.value = false
+}
+
+let fetching = false
+async function loadMessages(background = false) {
   const revision = ++messageRevision
   const path = '/consultations/' + active.value.id + '/messages'
-  loadingMessages.value = true
+  fetching = true
+  loadingMessages.value = background !== true
   messageError.value = ''
   try {
     const rows = await api.request(path)
     if (current() && revision === messageRevision) {
-      // 协商弹窗：只有原本就停在底部、且确实来了新消息时才跟随滚动，避免打断用户回看。
       const list = historyList.value
-      const atBottom = list && list.scrollHeight - list.scrollTop - list.clientHeight < 32
+      const atBottom = !list || nearBottom(list)
       const changed = messages.value.at(-1)?.id !== rows.at(-1)?.id
       messages.value = rows
-      if (props.focused && changed && atBottom) {
+      if (changed && atBottom) {
         await nextTick()
-        list.scrollTop = list.scrollHeight
+        if (current() && revision === messageRevision) showLatest()
+      } else if (changed) hasNewMessages.value = true
+      const last = rows.at(-1)?.id
+      if (!document.hidden && current() && revision === messageRevision && last && readThrough.get(path) !== last) {
+        await api.request('/consultations/' + active.value.id + '/read/' + last, { method: 'PUT' })
+        readThrough.set(path, last)
+        if (current() && revision === messageRevision && !props.focused) await loadList()
       }
     }
   } catch (error) {
     if (current() && revision === messageRevision) handleError(error, messageError)
   } finally {
-    if (current() && revision === messageRevision) loadingMessages.value = false
+    if (current() && revision === messageRevision) {
+      loadingMessages.value = false
+      fetching = false
+    }
   }
 }
 
 function select(thread) {
   if (active.value?.id === thread.id) return
   selectionRevision++
+  if (active.value) drafts.set(active.value.id, draft.value)
   active.value = thread
-  draft.value = ''
+  draft.value = drafts.get(thread.id) || ''
   sendError.value = ''
   messages.value = []
+  hasNewMessages.value = false
   sending.value = false
   loadMessages()
 }
@@ -106,6 +131,7 @@ async function send() {
   const content = draft.value.trim()
   if (!content || sending.value) return
   const revision = selectionRevision
+  const threadId = active.value.id
   sending.value = true
   sendError.value = ''
   try {
@@ -113,6 +139,7 @@ async function send() {
       method: 'POST',
       body: JSON.stringify({ content }),
     })
+    if (selectionRevision !== revision && drafts.get(threadId)?.trim() === content) drafts.delete(threadId)
     if (!current() || selectionRevision !== revision) return
     draft.value = ''
     await loadMessages()
@@ -125,13 +152,11 @@ async function send() {
 
 let pollTimer
 onMounted(() => {
-  // 协商弹窗里没有会话列表，改为定时拉取消息；完整模式下用「刷新」按钮。
-  if (!props.focused)
-    loadList()
-  else
-    pollTimer = window.setInterval(() => {
-      if (!document.hidden && !loadingMessages.value) loadMessages()
-    }, 3000)
+  if (!props.focused) loadList()
+  pollTimer = window.setInterval(() => {
+    if (!document.hidden && !props.focused) loadList()
+    if (active.value && !document.hidden && !fetching) loadMessages(true)
+  }, 3000)
   if (active.value) loadMessages()
 })
 onBeforeUnmount(() => {
@@ -206,7 +231,9 @@ onBeforeUnmount(() => {
             <span class="thread-info">
               <strong>{{ thread.itemTitle }}</strong>
               <small>{{ thread.peerNickname }}</small>
+              <small v-if="thread.lastMessage" class="thread-preview">{{ thread.lastMessage }}</small>
             </span>
+            <strong v-if="thread.unreadCount" class="thread-unread" :aria-label="thread.unreadCount + ' 条未读'">{{ thread.unreadCount }}</strong>
             <el-icon class="thread-arrow"><ArrowRight /></el-icon>
           </button>
         </li>
@@ -231,7 +258,8 @@ onBeforeUnmount(() => {
         <el-icon><ChatDotRound /></el-icon>
         <p>还没有消息，可以先问问商品情况。</p>
       </div>
-      <ol v-else class="chat-history" aria-live="polite">
+      <ol v-if="messages.length" ref="historyList" class="chat-history" aria-live="polite"
+          @scroll="hasNewMessages && nearBottom($event.currentTarget) && (hasNewMessages = false)">
         <li v-for="message in messages" :key="message.id" class="chat-item" :class="{ mine: isMine(message) }">
           <span class="chat-avatar">{{ initial(isMine(message) ? '我' : active.peerNickname) }}</span>
           <div class="chat-body">
@@ -244,6 +272,7 @@ onBeforeUnmount(() => {
         </li>
       </ol>
 
+      <el-button v-if="hasNewMessages" text type="primary" @click="showLatest">有新消息，查看最新</el-button>
       <form class="composer" @submit.prevent="send">
         <p class="composer-hint">
           <el-icon><Warning /></el-icon>
@@ -277,6 +306,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.thread-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-unread { border-radius: 1rem; padding: 2px 7px; background: var(--green); color: white; font-size: 12px; }
 /* ===== 模式二：消息中心（改版样式） ===== */
 .consult-card {
   display: grid;

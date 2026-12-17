@@ -372,7 +372,7 @@ async function handleReturn(order, action) {
           <template #default="{ row }">
             <el-button v-if="row.status === 'LISTED'" link type="primary" :disabled="busy" @click="offShelf(row)">下架</el-button>
             <el-button v-if="canEdit(row) || ['DRAFT', 'REJECTED', 'DELISTED'].includes(row.status)" link type="primary" :disabled="busy" @click="editAction(row)">编辑</el-button>
-            <el-button v-if="['LISTED', 'RESERVED'].includes(row.status)" link @click="emit('open-item', row.id)">查看</el-button>
+            <el-button v-if="['LISTED', 'RESERVED'].includes(row.status)" link @click="emit('open-item', row.id)">{{ row.status === 'LISTED' ? '详情与议价' : '查看' }}</el-button>
             <el-button v-if="['RESERVED', 'SOLD'].includes(row.status)" link @click="openOrderFor(row)">订单</el-button>
           </template>
         </el-table-column>

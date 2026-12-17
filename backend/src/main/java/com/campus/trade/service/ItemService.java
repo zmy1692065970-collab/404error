@@ -23,6 +23,7 @@ public class ItemService {
                     ItemStatus.DRAFT, ItemStatus.REJECTED, ItemStatus.LISTED, ItemStatus.DELISTED);
     private static final Set<ItemStatus> ACTIVE =
             EnumSet.of(ItemStatus.LISTED, ItemStatus.RESERVED);
+    private final RestockService restocks;
     private final ItemRepository items;
     private final CategoryRepository categories;
     private final FavoriteRepository favorites;
@@ -31,6 +32,7 @@ public class ItemService {
     private final ItemImageRepository images;
     private final OrderRepository orders;
     private final StateHistory history;
+    private final com.campus.trade.notify.OutboxWriter notices;
     private final ItemMediaStore media;
     private final UserRepository users;
     private final ObjectMapper json;
@@ -39,6 +41,7 @@ public class ItemService {
     private final int activeLimit;
 
     public ItemService(
+            RestockService restocks,
             ItemRepository items,
             CategoryRepository categories,
             FavoriteRepository favorites,
@@ -47,12 +50,14 @@ public class ItemService {
             ItemImageRepository images,
             OrderRepository orders,
             StateHistory history,
+            com.campus.trade.notify.OutboxWriter notices,
             ItemMediaStore media,
             UserRepository users,
             ObjectMapper json,
             @Value("${item.price-min}") BigDecimal minPrice,
             @Value("${item.price-max}") BigDecimal maxPrice,
             @Value("${item.max-active-per-user}") int activeLimit) {
+        this.restocks = restocks;
         this.items = items;
         this.categories = categories;
         this.favorites = favorites;
@@ -61,6 +66,7 @@ public class ItemService {
         this.images = images;
         this.orders = orders;
         this.history = history;
+        this.notices = notices;
         this.media = media;
         this.users = users;
         this.json = json;
@@ -123,6 +129,7 @@ public class ItemService {
         Item item = locked(id);
         ItemVisibility.requireListed(item);
         item.setViewCount(item.getViewCount() + 1);
+        item.setMinimumOfferPrice(minPrice);
         addSellerProfiles(List.of(item));
         audits.lastApproval(id).ifPresent(item::setLastApprovedAt);
         return item;
@@ -141,12 +148,20 @@ public class ItemService {
     public Item edit(String id, String seller, ItemRequest request) {
         Item item = editable(id, seller);
         BigDecimal oldPrice = item.getPrice();
+        ItemRequest previousTerms = terms(item);
         apply(item, request);
         if (item.getStatus() == ItemStatus.LISTED) {
             validateFields(item);
             if (!Objects.equals(oldPrice, item.getPrice())) queue(item, seller);
+            else if (!previousTerms.equals(terms(item)))
+                history.record("ITEM", id, "LISTED", "LISTED", seller, "商品交易条件已更新");
         }
         return item;
+    }
+
+    private static ItemRequest terms(Item item) {
+        return new ItemRequest(item.getCategoryId(), item.getTitle(), item.getDescription(), item.getPrice(),
+                item.getItemCondition(), item.getDeliveryMethod());
     }
 
     private void apply(Item item, ItemRequest request) {
@@ -334,8 +349,41 @@ public class ItemService {
         record.setAuditorId(actor);
         record.setApproved(request.approved());
         record.setRejectReason(reason);
+        if (!request.approved()) {
+            try { record.setRejectedSnapshot(json.writeValueAsString(snapshot(item))); }
+            catch (JsonProcessingException e) { throw new IllegalStateException("无法保存审核对照", e); }
+        }
         audits.save(record);
+        if (request.approved()) {
+            notifyPriceChanges(item, record.getId());
+            restocks.notifyMatches(item);
+        }
         return item;
+    }
+
+    public record ListingSnapshot(String title, BigDecimal price, String description, String categoryId,
+                                  ItemCondition itemCondition, DeliveryMethod deliveryMethod, List<String> photos) {}
+    public record ReviewComparison(String reason, ListingSnapshot previous, ListingSnapshot current, Map<String,String> photoUrls) {}
+
+    private ListingSnapshot snapshot(Item item) {
+        return new ListingSnapshot(item.getTitle(), item.getPrice(), item.getDescription(), item.getCategoryId(),
+                item.getItemCondition(), item.getDeliveryMethod(), images.findByItemIdOrderByPosition(item.getId())
+                        .stream().map(ItemImage::getDigest).toList());
+    }
+
+    public ReviewComparison comparison(String id, String actor, long version) {
+        Item item = reviewable(id, actor, version, false);
+        var last = audits.findFirstByItemIdOrderByCreatedAtDescIdDesc(id).orElse(null);
+        if (last == null || last.isApproved()) return new ReviewComparison(null, null, null, Map.of());
+        if (last.getRejectedSnapshot() == null) return new ReviewComparison(last.getRejectReason(), null, null, Map.of());
+        ListingSnapshot previous;
+        try { previous = json.readValue(last.getRejectedSnapshot(), ListingSnapshot.class); }
+        catch (JsonProcessingException e) { throw new IllegalStateException("无法读取上次审核记录", e); }
+        var current = snapshot(item);
+        Map<String,String> urls = new HashMap<>();
+        for (var photo : previous.photos()) urls.computeIfAbsent(photo, media::url);
+        for (var photo : current.photos()) urls.computeIfAbsent(photo, media::url);
+        return new ReviewComparison(last.getRejectReason(), previous, current, urls);
     }
 
     public record ImageLink(String id, String url) {}
@@ -388,8 +436,26 @@ public class ItemService {
         favorites.findByUserIdAndItemId(user, id).ifPresent(favorites::delete);
     }
 
+    public void setPriceAlerts(String user, String id, boolean enabled) {
+        Item item = locked(id);
+        var favorite = favorites.findByUserIdAndItemId(user, id).orElseThrow(() -> BusinessError.missing("收藏不存在"));
+        if (!enabled) favorite.setWatchedPrice(null);
+        else if (favorite.getWatchedPrice() == null) favorite.setWatchedPrice(ItemVisibility.requireListed(item).getPrice());
+    }
+
+    private void notifyPriceChanges(Item item, String approvalId) {
+        for (var favorite : favorites.findByItemIdAndWatchedPriceIsNotNull(item.getId())) {
+            var previous = favorite.getWatchedPrice();
+            if (item.getPrice().compareTo(previous) < 0) {
+                notices.notifyOnce("FAVORITE_PRICE_DROP", "ITEM", item.getId(), favorite.getUserId(), approvalId,
+                        "收藏商品降价了", item.getTitle() + "：¥" + previous.toPlainString() + " → ¥" + item.getPrice().toPlainString());
+            }
+            favorite.setWatchedPrice(item.getPrice());
+        }
+    }
+
     public record FavoriteView(String id, String userId, String itemId, LocalDateTime createdAt,
-                               ItemStatus status, Item item) {}
+                               ItemStatus status, Item item, boolean priceAlerts) {}
 
     public List<FavoriteView> favorites(String user) {
         List<Favorite> saved = favorites.findByUserIdOrderByCreatedAtDescIdDesc(user);
@@ -404,7 +470,8 @@ public class ItemService {
             Item item = byId.get(favorite.getItemId());
             // 失效收藏仍可移除，但商品离开公开集市后不再返回描述和图片等详情。
             return new FavoriteView(favorite.getId(), favorite.getUserId(), favorite.getItemId(),
-                    favorite.getCreatedAt(), item.getStatus(), ItemVisibility.listed(item) ? item : null);
+                    favorite.getCreatedAt(), item.getStatus(), ItemVisibility.listed(item) ? item : null,
+                    favorite.getWatchedPrice() != null);
         }).toList();
     }
 }

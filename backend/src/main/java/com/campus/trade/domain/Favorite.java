@@ -28,6 +28,7 @@ public class Favorite {
     private String itemId;
 
     private LocalDateTime createdAt = LocalDateTime.now();
+    private java.math.BigDecimal watchedPrice;
 
     public Favorite(String userId, String itemId) {
         this.userId = userId;

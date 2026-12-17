@@ -447,7 +447,8 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         String proof = java.util.UUID.randomUUID().toString();
         db.update("INSERT INTO handover_evidence(id,order_id,object_key) VALUES (?,?,?)", proof, id, proof);
         orderService.handover(seller.userId(), id, new com.campus.trade.api.HandoverRequest(
-                LocalDateTime.now(), "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(proof)));
+                LocalDateTime.now(), "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(proof),
+                orderService.issueHandoverCode(buyer.userId(), id).code()));
         orderService.complete(buyer.userId(), id);
         orderService.complete(buyer.userId(), id);
         assertTransition(item.getId(), "RESERVED", "SOLD", buyer.userId());
@@ -482,7 +483,8 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         mvc.perform(get(path).header("Authorization", "Bearer " + buyer.token()))
                 .andExpect(jsonPath("$.data.length()").value(0));
         orderService.handover(seller.userId(), orderId, new com.campus.trade.api.HandoverRequest(
-                LocalDateTime.now(), "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(id)));
+                LocalDateTime.now(), "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(id),
+                orderService.issueHandoverCode(buyer.userId(), orderId).code()));
         String links = mvc.perform(get(path).header("Authorization", "Bearer " + buyer.token()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(id))
                 .andReturn().getResponse().getContentAsString();

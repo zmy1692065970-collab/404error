@@ -28,6 +28,7 @@ public class RestorationService {
     private static final EnumSet<ItemStatus> ACTIVE_LISTING =
             EnumSet.of(ItemStatus.LISTED, ItemStatus.RESERVED);
 
+    private final RestockService restocks;
     private final ItemRepository items;
     private final CategoryRepository categories;
     private final OrderRepository orders;
@@ -38,6 +39,7 @@ public class RestorationService {
     private final int activeLimit;
 
     public RestorationService(
+            RestockService restocks,
             ItemRepository items,
             CategoryRepository categories,
             OrderRepository orders,
@@ -46,6 +48,7 @@ public class RestorationService {
             StateHistory history,
             JdbcTemplate db,
             @Value("${item.max-active-per-user}") int activeLimit) {
+        this.restocks = restocks;
         this.items = items;
         this.categories = categories;
         this.orders = orders;
@@ -181,7 +184,10 @@ public class RestorationService {
         if (item.getStatus() == next) return;
         history.record("ITEM", item.getId(), item.getStatus().name(), next.name(), actor, reason);
         item.setStatus(next);
-        if (next == ItemStatus.LISTED) item.setListedAt(LocalDateTime.now());
+        if (next == ItemStatus.LISTED) {
+            item.setListedAt(LocalDateTime.now());
+            restocks.notifyMatches(item);
+        }
     }
 
     private void log(String itemId, String sanctionId, String actor, String branch, String reason) {

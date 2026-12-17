@@ -393,7 +393,9 @@ catch
 try
 {
     $evidenceId = Send-SmokeImage -Path "/api/orders/$orderId/evidence" -Token $seller.token
+    $handoverCode = Invoke-Api -Method Post -Path "/api/orders/$orderId/handover-code" -Token $buyer.token
     Invoke-Api -Method Post -Path "/api/orders/$orderId/handover" -Token $seller.token -Body @{
+        confirmationCode   = $handoverCode.code
         evidenceIds        = @($evidenceId)
         actualDeliveryTime = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
         deliveryPlace      = '图书馆一楼'

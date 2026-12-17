@@ -20,4 +20,9 @@ public class OrderMaintenanceJob {
     public void cancelExpiredOrders() {
         orders.cancelExpired();
     }
+
+    @Scheduled(fixedDelay = 60, initialDelay = 5, timeUnit = TimeUnit.SECONDS)
+    public void remindUpcomingHandovers() {
+        orders.remindUpcomingHandovers(java.time.LocalDateTime.now());
+    }
 }

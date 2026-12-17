@@ -23,6 +23,11 @@ public class ReviewQueueController {
 
     public record ReviewAction(Long expectedVersion, String rejectReason) {}
 
+    @GetMapping("/{id}/comparison")
+    public ApiResponse<?> comparison(@PathVariable String id, @RequestParam long version, Authentication actor) {
+        return ApiResponse.ok(items.comparison(id, actor.getName(), version));
+    }
+
     @PutMapping("/{id}/claim")
     public ApiResponse<?> claim(@PathVariable String id, Authentication actor, @RequestBody ReviewAction request) {
         return ApiResponse.ok(items.claim(id, actor.getName(), request.expectedVersion()));

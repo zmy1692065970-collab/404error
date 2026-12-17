@@ -24,6 +24,7 @@ public class Item {
 
     private String categoryId;
 
+    @Transient private BigDecimal minimumOfferPrice;
     @Transient private String sellerNickname;
     @Transient private String sellerCollege;
     @Transient private long sellerCompletedTrades;

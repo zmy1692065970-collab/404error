@@ -11,8 +11,9 @@ public record HandoverRequest(
         @NotNull LocalDateTime actualDeliveryTime,
         @NotBlank @Size(max = 255) String deliveryPlace,
         DeliveryMethod deliveryMethod,
-        @NotNull @Size(min = 1, max = 3) List<@NotBlank String> evidenceIds) {
+        @NotNull @Size(min = 1, max = 3) List<@NotBlank String> evidenceIds,
+        @Size(max = 8) String confirmationCode) {
     public HandoverRequest(LocalDateTime actualDeliveryTime, String deliveryPlace) {
-        this(actualDeliveryTime, deliveryPlace, null, List.of());
+        this(actualDeliveryTime, deliveryPlace, null, List.of(), null);
     }
 }

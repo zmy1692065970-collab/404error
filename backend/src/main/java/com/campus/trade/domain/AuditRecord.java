@@ -19,5 +19,7 @@ public class AuditRecord {
     private String auditorId;
     private boolean approved;
     private String rejectReason;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(columnDefinition = "text") private String rejectedSnapshot;
     private LocalDateTime createdAt = LocalDateTime.now();
 }

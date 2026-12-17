@@ -98,6 +98,7 @@ button {
   gap: 28px;
 }
 .main-nav button {
+  white-space: nowrap;
   position: relative;
   color: #7d8783;
   font-size: 14px;
@@ -1854,4 +1855,18 @@ button {
   .main-nav { gap: 8px; }
   .brand { gap: 6px; padding: 0; }
   .top-actions .login-btn { padding-inline: 8px; }
+}
+.negotiation-hint { margin: 8px 0 0; font-size: 14px; }
+.payment-time { display: block; font-variant-numeric: tabular-nums; }
+.order-trade-history { margin: 16px 0; }
+.order-trade-history h4 { margin: 0 0 8px; }
+.order-trade-history ol { margin: 0; padding-inline-start: 20px; }
+.order-trade-history li { padding: 3px 0; }
+.order-trade-history time { margin-inline-end: 12px; color: var(--green-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+@media (min-width: 701px) {
+  .mobile-wanted-link.el-dropdown-menu__item { display: none; }
+}
+@media (max-width: 700px) {
+  .main-nav { min-width: 0; overflow-x: auto; }
+  .main-nav button { flex: 0 0 auto; }
 }

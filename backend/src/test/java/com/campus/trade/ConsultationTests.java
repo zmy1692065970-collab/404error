@@ -102,6 +102,23 @@ class ConsultationTests {
     }
 
     @Test
+    void previewAndUnreadCountFollowOnlyMessagesSeenByTheirRecipient() throws Exception {
+        var seller = student("20267708", "卖家");
+        var buyer = student("20267709", "买家");
+        String id = open(buyer, item(seller, ItemStatus.LISTED));
+        String last = "";
+        for (int i = 1; i <= 3; i++) {
+            var reply = write(seller, BASE + "/" + id + "/messages", "content", "回复" + i).andExpect(status().isOk());
+            last = mapper.readTree(reply.andReturn().getResponse().getContentAsByteArray()).at("/data/id").asText();
+        }
+        read(buyer, BASE).andExpect(jsonPath("$.data[0].unreadCount").value(3)).andExpect(jsonPath("$.data[0].lastMessage").value("回复3"));
+        read(seller, BASE).andExpect(jsonPath("$.data[0].unreadCount").value(0));
+        write(seller, BASE + "/" + id + "/messages", "content", "后来的一条");
+        mvc.perform(put(BASE + "/" + id + "/read/" + last).header("Authorization", "Bearer " + jwt.token(buyer))).andExpect(status().isOk());
+        read(buyer, BASE).andExpect(jsonPath("$.data[0].unreadCount").value(1));
+    }
+
+    @Test
     void openRequiresListedItemAndTwoEligibleStudents() throws Exception {
         var seller = student("20267704", "卖家");
         var buyer = student("20267705", "买家");

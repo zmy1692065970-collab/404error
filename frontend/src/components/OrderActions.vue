@@ -1,11 +1,13 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { api } from '../api/client'
 import { deliveryMethods } from '../data/tradeLabels'
 
 const props = defineProps({ order: Object, userId: String })
 const emit = defineEmits(['refresh', 'expired', 'busy', 'negotiate'])
 const paths = {
+  RESCHEDULE: 'reschedules', ACCEPT_RESCHEDULE: 'accept', DECLINE_RESCHEDULE: 'decline',
   TERMINATE: 'termination', AGREE_TERMINATION: 'termination/agree', WITHDRAW_TERMINATION: 'termination/withdraw',
   RETURN: 'returns', ACCEPT_RETURN: 'returns/accept', REFUSE_RETURN: 'returns/refuse',
   RECEIVE_RETURN: 'returns/receive',
@@ -13,11 +15,13 @@ const paths = {
   REJECT: 'reject',
   CANCEL: 'cancel',
   HANDOVER: 'handover',
+  HANDOVER_CODE: 'handover-code',
   COMPLETE: 'complete',
   REVIEW: 'reviews',
   MARK_PAID: 'paid',
 }
 const names = {
+  RESCHEDULE: '申请改期', ACCEPT_RESCHEDULE: '同意改期', DECLINE_RESCHEDULE: '拒绝改期',
   TERMINATE: '申请协商终止', AGREE_TERMINATION: '同意终止交易', WITHDRAW_TERMINATION: '撤回取消申请',
   RETURN: '申请退货', ACCEPT_RETURN: '同意退货', REFUSE_RETURN: '拒绝退货并转交裁决',
   RECEIVE_RETURN: '确认实物已退回',
@@ -25,6 +29,7 @@ const names = {
   REJECT: '拒绝订单',
   CANCEL: '取消订单',
   HANDOVER: '登记交付',
+  HANDOVER_CODE: '验货后生成确认码',
   COMPLETE: '确认收货',
   REVIEW: '评价对方',
   MARK_PAID: '登记线下收款',
@@ -44,9 +49,13 @@ const available = computed(() =>
   (props.order.allowedActions || []).filter((action) => paths[action]),
 )
 const action = ref('')
+const proposalId = ref(null)
 const time = ref('')
 const place = ref('')
-const method = ref('')
+const confirmationCode = ref('')
+const issuedCode = ref(null)
+const inspectionRevision = computed(() => (props.order.tradeEvents || [])
+  .filter(event => ['PROPOSAL_ACCEPTED', 'REQUESTED'].includes(event.action)).at(-1)?.id)
 const reason = ref('')
 const rating = ref('')
 const content = ref('')
@@ -66,13 +75,26 @@ const reviews = computed(() =>
   ].filter((entry) => entry[1]),
 )
 
+watch(inspectionRevision, () => {
+  issuedCode.value = null
+  confirmationCode.value = ''
+})
+watch(available, options => {
+  if (!options.includes('HANDOVER_CODE')) issuedCode.value = null
+  if (action.value && !options.includes(action.value)) choose('')
+})
+watch(() => props.order.reschedule?.id, id => {
+  if (['ACCEPT_RESCHEDULE', 'DECLINE_RESCHEDULE'].includes(action.value) && proposalId.value !== id) choose('')
+})
+
 function choose(next) {
   error.value = ''
   reason.value = ''
   action.value = next
-  time.value = next === 'ACCEPT' ? props.order.agreedDeliveryTime?.slice(0, 16) || '' : ''
-  place.value = ['ACCEPT', 'HANDOVER'].includes(next) ? props.order.agreedDeliveryPlace || '' : ''
-  method.value = props.order.deliveryMethod
+  proposalId.value = props.order.reschedule?.id
+  time.value = ['RESCHEDULE', 'ACCEPT'].includes(next) ? props.order.agreedDeliveryTime?.slice(0, 16) || '' : ''
+  place.value = ['RESCHEDULE', 'ACCEPT', 'HANDOVER'].includes(next) ? props.order.agreedDeliveryPlace || '' : ''
+  confirmationCode.value = ''
   uploads.value = []
 }
 
@@ -98,6 +120,7 @@ function selectFiles(event) {
 async function commandBody() {
   switch (action.value) {
     case 'ACCEPT':
+    case 'RESCHEDULE':
       return { agreedDeliveryTime: time.value, agreedDeliveryPlace: place.value }
     case 'TERMINATE':
     case 'RETURN':
@@ -126,7 +149,8 @@ async function commandBody() {
       return {
         actualDeliveryTime: time.value,
         deliveryPlace: place.value,
-        deliveryMethod: method.value,
+        deliveryMethod: props.order.deliveryMethod,
+        confirmationCode: props.order.deliveryMethod === 'IN_PERSON' ? confirmationCode.value : undefined,
         evidenceIds: uploads.value.map((entry) => entry.id),
       }
     }
@@ -145,11 +169,26 @@ async function submit() {
   error.value = ''
   try {
     const body = await commandBody()
-    await api.orderCommand(props.userId, base.value + '/' + paths[action.value], body)
+    const responds = ['ACCEPT_RESCHEDULE', 'DECLINE_RESCHEDULE'].includes(action.value)
+    const path = (responds ? 'reschedules/' + proposalId.value + '/' : '') + paths[action.value]
+    if (action.value === 'HANDOVER_CODE') {
+      const revision = inspectionRevision.value
+      const code = await api.request(base.value + '/' + path, { method: 'POST' })
+      if (inspectionRevision.value === revision) issuedCode.value = code
+    } else if (action.value === 'HANDOVER') {
+      await api.request(base.value + '/' + path, { method: 'POST', body: JSON.stringify(body) })
+      confirmationCode.value = ''
+    } else {
+      await api.orderCommand(props.userId, base.value + '/' + path, body)
+    }
     action.value = ''
     emit('refresh')
   } catch (e) {
     showError(e)
+    if (e.status === 409) {
+      ElMessage.warning(e.message)
+      emit('refresh')
+    }
   } finally {
     busy.value = false
     emit('busy', false)
@@ -179,7 +218,12 @@ async function viewEvidence() {
 </script>
 <template>
   <section class="order-workflow">
-    <p v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER'">协商终止申请 · {{ order.terminationReason }} · 等待对方同意</p>
+    <div v-if="order.reschedule" class="reschedule-summary">
+      <strong>{{ order.reschedule.requester === userId ? '已申请改期，等待对方确认' : '对方提出改期，请确认新约定' }}</strong>
+      <p>原约定 · {{ at(order.agreedDeliveryTime) }} · {{ order.agreedDeliveryPlace }}</p>
+      <p>新提议 · {{ at(order.reschedule.time) }} · {{ order.reschedule.place }}</p>
+    </div>
+    <p v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER'">取消原因 · {{ order.terminationReason }}</p>
     <el-button v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER' && !order.handover" @click="emit('negotiate')">与对方沟通</el-button>
     <p v-if="order.manualReview || (order.itemFrozen && ['PENDING_SELLER_CONFIRM','PENDING_HANDOVER','RETURNING','DISPUTED'].includes(order.status))">订单等待人工处理。</p>
     <p v-if="order.awaitingPhysicalReturn">等待卖家确认收到退回的实物。</p>
@@ -216,7 +260,11 @@ async function viewEvidence() {
       等待卖家确认预约。
     </p>
     <p v-if="order.status === 'PENDING_HANDOVER' && !order.handover && !order.terminationRequester && userId === order.buyerId">
+      <template v-if="order.deliveryMethod === 'IN_PERSON'">当面验货后生成确认码，交给本单卖家。</template>
       卖家登记实际交付后，你可以确认收货。
+    </p>
+    <p v-if="issuedCode && available.includes('HANDOVER_CODE')" role="status">
+      本单确认码 <strong>{{ issuedCode.code }}</strong> · 有效至 {{ at(issuedCode.expiresAt) }}。重新生成、双方同意改期或申请取消订单后，旧码失效。
     </p>
     <p v-if="order.status === 'PENDING_HANDOVER' && order.handover && userId === order.sellerId">
       交付已登记，等待买家确认收货。
@@ -240,24 +288,21 @@ async function viewEvidence() {
     <form v-else class="trade-order-form" @submit.prevent="submit">
       <fieldset :disabled="busy">
         <legend>{{ names[action] }}</legend>
-        <template v-if="['ACCEPT', 'HANDOVER'].includes(action)">
+        <template v-if="['ACCEPT', 'HANDOVER', 'RESCHEDULE'].includes(action)">
           <label
-            >{{ action === 'ACCEPT' ? '约定交付时间' : '实际交付时间'
+            >{{ action === 'HANDOVER' ? '实际交付时间' : '约定交付时间'
             }}<input v-model="time" type="datetime-local" required
           /></label>
           <label
-            >{{ action === 'ACCEPT' ? '约定交付地点' : '实际交付地点'
+            >{{ action === 'HANDOVER' ? '实际交付地点' : '约定交付地点'
             }}<input v-model.trim="place" required maxlength="255"
           /></label>
         </template>
         <template v-if="action === 'HANDOVER'">
-          <label
-            >实际交付方式<select v-model="method" required>
-              <option v-for="(label, value) in deliveryMethods" :key="value" :value="value">
-                {{ label }}
-              </option>
-            </select></label
-          >
+          <p>交付方式 · {{ deliveryMethods[order.deliveryMethod] }}</p>
+          <label v-if="order.deliveryMethod === 'IN_PERSON'">买家验货确认码
+            <input v-model.trim="confirmationCode" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required placeholder="输入买家提供的 8 位数字" />
+          </label>
           <label
             >交付凭证（1 至 3 张，每张最多 5 MB）<input
               type="file"
@@ -283,6 +328,7 @@ async function viewEvidence() {
           >
         </template>
         <p v-if="warnings[action]">{{ warnings[action] }}</p>
+        <p v-if="action === 'HANDOVER_CODE'">请先当面检查商品。确认码有效期为 10 分钟，生成后仅向本单卖家出示。</p>
         <div class="order-buttons">
           <el-button @click="choose('')" :disabled="busy">返回</el-button
           ><el-button type="primary" native-type="submit" :loading="busy"

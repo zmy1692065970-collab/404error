@@ -16,6 +16,7 @@ async function submit() {
   if (busy.value) return
   const body = {
     itemId: props.item.id,
+    expectedPrice: props.item.price,
     agreedDeliveryTime: time.value || null,
     agreedDeliveryPlace: place.value.trim() || null,
     remark: remark.value.trim() || null,

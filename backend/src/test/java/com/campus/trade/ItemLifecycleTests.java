@@ -30,6 +30,7 @@ import javax.imageio.ImageIO;
 @ActiveProfiles("demo")
 class ItemLifecycleTests {
     @Autowired ItemService service;
+    @Autowired com.campus.trade.service.RestockService restocks;
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
     @Autowired com.campus.trade.notify.StateChangeScannerJob scanner;
     @Autowired UserRepository users;
@@ -113,6 +114,100 @@ class ItemLifecycleTests {
         service.submit(id, seller);
         service.claim(id, auditor, version(id));
         return id;
+    }
+
+    @Test
+    void favoriteReceivesOneAlertOnlyAfterApprovalAndWhileSubscribed() throws Exception {
+        String id = pending(), buyer = account(Role.STUDENT);
+        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
+        service.edit(id, seller, form("100.00"));
+        service.claim(id, auditor, version(id));
+        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
+        service.favorite(buyer, id);
+        service.setPriceAlerts(buyer, id, true);
+        String query = "SELECT content FROM event_outbox WHERE recipient_id=? AND aggregate_id=? AND event_type='FAVORITE_PRICE_DROP'";
+        service.edit(id, seller, form("80.00"));
+        assertTrue(db.queryForList(query, String.class, buyer, id).isEmpty());
+        service.claim(id, auditor, version(id));
+        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
+        service.edit(id, seller, form("80.00"));
+        service.unfavorite(buyer, id);
+        service.edit(id, seller, form("60.00"));
+        service.claim(id, auditor, version(id));
+        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
+        assertEquals(List.of("程序设计教材：¥100.00 → ¥80.00"), db.queryForList(query, String.class, buyer, id));
+    }
+
+    @Test
+    void restockSubscriptionsMatchExactCategoryTitleAndBudgetOncePerItem() throws Exception {
+        String buyer = account(Role.STUDENT), other = account(Role.STUDENT);
+        String id = pending();
+        String title = form("0.10").title();
+        restocks.subscribe(buyer, category, " " + title + " ", null);
+        restocks.subscribe(buyer, category, title, new BigDecimal("0.09"));
+        assertEquals(1, restocks.list(buyer).size());
+        var subscription = restocks.list(buyer).get(0);
+        assertEquals(new BigDecimal("0.09"), subscription.maxPrice());
+        assertTrue(restocks.list(other).isEmpty());
+        assertThrows(BusinessError.class, () -> restocks.cancel(other, subscription.id()));
+        assertThrows(BusinessError.class, () -> restocks.setBudget(other, subscription.id(), null));
+        assertThrows(BusinessError.class, () -> restocks.setBudget(buyer, subscription.id(), new BigDecimal("-1")));
+        assertThrows(BusinessError.class, () -> restocks.subscribe(buyer, category, title, new BigDecimal("1.001")));
+        restocks.subscribe(other, "cat-other", title, null);
+        restocks.subscribe(other, category, title + "练习册", null);
+        restocks.subscribe(seller, category, title, null);
+        service.audit(id, auditor, new AuditRequest(true, null, version(id)));
+        String sql = "SELECT recipient_id FROM event_outbox WHERE event_type='RESTOCK_MATCH' AND aggregate_type='ITEM' AND aggregate_id=?";
+        assertTrue(db.queryForList(sql, String.class, id).isEmpty());
+        restocks.setBudget(buyer, subscription.id(), new BigDecimal("0.10"));
+        String next = pending();
+        assertTrue(db.queryForList(sql, String.class, next).isEmpty());
+        service.audit(next, auditor, new AuditRequest(true, null, version(next)));
+        service.offShelf(next, seller);
+        service.onShelf(next, seller);
+        service.claim(next, auditor, version(next));
+        service.audit(next, auditor, new AuditRequest(true, null, version(next)));
+        assertEquals(List.of(buyer), db.queryForList(sql, String.class, next));
+        restocks.cancel(buyer, subscription.id());
+        String afterCancel = pending();
+        service.audit(afterCancel, auditor, new AuditRequest(true, null, version(afterCancel)));
+        assertTrue(db.queryForList(sql, String.class, afterCancel).isEmpty());
+    }
+
+    @Test
+    void exactTitleSearchOnlyReturnsListedCopiesInTheSameCategory() {
+        String original = service.create(seller, form("15.00")).getId();
+        String copy = service.create(seller, form("18.00")).getId();
+        String unrelated = service.create(seller, form("20.00")).getId();
+        db.update("UPDATE item SET status='SOLD' WHERE id=?", original);
+        db.update("UPDATE item SET status='LISTED' WHERE id IN (?,?)", copy, unrelated);
+        db.update("UPDATE item SET title='其他教材', description='程序设计教材' WHERE id=?", unrelated);
+        var search = new com.campus.trade.service.MarketSearch("程序设计教材", category, null, null, null, null, "newest", true);
+        assertEquals(List.of(copy), service.searchPage(search,1,10).items().stream().map(Item::getId).toList());
+        db.update("UPDATE item SET status='DELISTED' WHERE id=?", copy);
+        assertEquals(0, service.searchPage(search,1,10).total());
+    }
+
+    @Test
+    void rejectionComparisonKeepsOldPriceAndOriginalPhotosAfterReplacement() throws Exception {
+        String id = pending();
+        service.audit(id, auditor, new AuditRequest(false, "请更换图片", version(id)));
+        service.edit(id, seller, form("5.00"));
+        service.submit(id, seller);
+        var priceOnly = service.comparison(id, auditor, version(id));
+        assertEquals("请更换图片", priceOnly.reason());
+        assertEquals(new BigDecimal("0.10"), priceOnly.previous().price());
+        assertEquals(new BigDecimal("5.00"), priceOnly.current().price());
+        assertEquals(priceOnly.previous().photos(), priceOnly.current().photos());
+        service.claim(id, auditor, version(id));
+        service.audit(id, auditor, new AuditRequest(false, "原图仍不清楚", version(id)));
+        service.removeImage(id, seller, images.findByItemIdOrderByPosition(id).get(0).getId());
+        service.addImage(id, seller, photo(0xFF0000));
+        service.submit(id, seller);
+        var replaced = service.comparison(id, auditor, version(id));
+        assertEquals("原图仍不清楚", replaced.reason());
+        assertEquals(priceOnly.current().photos(), replaced.previous().photos());
+        assertNotEquals(replaced.previous().photos(), replaced.current().photos());
     }
 
     @Test

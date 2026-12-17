@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 
 public interface AuditRepository extends JpaRepository<AuditRecord, String> {
+    Optional<AuditRecord> findFirstByItemIdOrderByCreatedAtDescIdDesc(String itemId);
     @Query(
             "select max(a.createdAt) from AuditRecord a where a.itemId = :id and a.approved = true")
     Optional<LocalDateTime> lastApproval(@Param("id") String id);

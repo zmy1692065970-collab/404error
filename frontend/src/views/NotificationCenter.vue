@@ -15,7 +15,7 @@ import { ElMessage } from 'element-plus'
 import { Bell, ChatDotRound, Clock, Goods, Select, Tickets, User, Warning } from '@element-plus/icons-vue'
 import { notificationApi } from '../api/notifications'
 
-const emit = defineEmits(['open-order', 'changed'])
+const emit = defineEmits(['open-order', 'open-item', 'changed'])
 const props = defineProps({ admin: Boolean })
 
 // 类型只做视觉映射：图标 + 中文名 + 主题色，不参与任何业务判断。
@@ -192,7 +192,7 @@ async function readOne(item)
 async function openOrder(item)
 {
     await readOne(item)
-    emit('open-order', item.refId)
+    emit(item.refType === 'ITEM' ? 'open-item' : 'open-order', item.refId)
 }
 
 async function readAll()
@@ -403,6 +403,7 @@ onMounted(async () =>
                     <div class="notify-actions">
                         <el-button v-if="item.refType === 'ORDER' && item.refId" size="small" type="primary" plain
                                    @click.stop="openOrder(item)">查看订单</el-button>
+                        <el-button v-if="item.refType === 'ITEM' && ['FAVORITE_PRICE_DROP', 'RESTOCK_MATCH', 'PRICE_OFFER', 'WANTED_REPLY'].includes(item.templateCode) && item.refId" size="small" type="primary" plain @click.stop="openOrder(item)">查看商品</el-button>
                         <el-button v-if="!item.read" size="small" text @click.stop="readOne(item)">标为已读</el-button>
                         <span v-else class="read-flag">
                             <el-icon><Select /></el-icon>

@@ -41,9 +41,28 @@ const editingRejectedItem = computed(() =>
   rows.value.find((row) => row.id === id.value && row.status === 'REJECTED'),
 )
 const path = (key) => '/items/' + key
+const cacheKey = 'campus-publish-draft:' + props.user?.id
+function savedDraft() {
+  try { return JSON.parse(localStorage.getItem(cacheKey)) } catch { return null }
+}
+const recoverable = ref(savedDraft())
+function recover(keep) {
+  const saved = recoverable.value
+  recoverable.value = null
+  if (keep) draft.value = { ...blank(), ...saved }
+  else localStorage.removeItem(cacheKey)
+}
+watch(draft, value => {
+  if (!verified.value || id.value || recoverable.value) return
+  try {
+    if (JSON.stringify(value) === JSON.stringify(blank())) localStorage.removeItem(cacheKey)
+    else localStorage.setItem(cacheKey, JSON.stringify(value))
+  } catch { warning.value = '本机暂存不可用，请使用保存草稿。' }
+}, { deep: true, flush: 'sync' })
 function reset() {
-  id.value = null
+  recoverable.value = savedDraft()
   draft.value = blank()
+  id.value = null
   pending.value = []
   images.value = []
   warning.value = ''
@@ -131,6 +150,7 @@ async function save(send) {
       method: id.value ? 'PUT' : 'POST',
       body: JSON.stringify(payload),
     })
+    if (!id.value) localStorage.removeItem(cacheKey)
     id.value = item.id
     // 每张成功后立即移出待上传队列。后续上传失败时可在同一草稿中继续。
     while (pending.value.length) {
@@ -179,6 +199,11 @@ onMounted(() => {
       发布商品需要已认证的学生账号。
       <el-button @click="emit('profile')">前往个人中心</el-button>
     </p>
+    <div v-else-if="recoverable && !id && !busy" class="draft-recovery">
+      <p>找到上次未完成的发布：{{ recoverable.title || '未命名商品' }}。恢复后可以继续填写，图片需要重新选择。</p>
+      <el-button type="primary" @click="recover(true)">继续编辑</el-button>
+      <el-button @click="recover(false)">放弃草稿</el-button>
+    </div>
     <el-form v-else label-position="top" :disabled="busy" @submit.prevent>
       <el-form-item label="商品名称">
         <el-input v-model="draft.title" maxlength="40" placeholder="至少 4 个字" />

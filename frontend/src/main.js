@@ -12,7 +12,7 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'home', component: App },
     { path: '/items/:id', name: 'detail', component: App },
-    ...['orders', 'mine', 'publish', 'favorites', 'messages', 'profile', 'admin'].map(name => ({
+    ...['orders', 'mine', 'publish', 'favorites', 'messages', 'profile', 'admin', 'todos', 'wanted'].map(name => ({
       path: '/' + name, name, component: App,
     })),
     { path: '/:pathMatch(.*)*', redirect: '/' },

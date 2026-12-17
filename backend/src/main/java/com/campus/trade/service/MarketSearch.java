@@ -12,7 +12,11 @@ import java.util.Locale;
 
 /** 仅将实际选择的筛选条件加入 SQL，未填写的上下限由数据库自然忽略。 */
 public record MarketSearch(String keyword, String category, BigDecimal minPrice, BigDecimal maxPrice,
-                           ItemCondition condition, DeliveryMethod delivery, String sort) {
+                           ItemCondition condition, DeliveryMethod delivery, String sort, boolean exactTitle) {
+    public MarketSearch(String keyword, String category, BigDecimal minPrice, BigDecimal maxPrice,
+                        ItemCondition condition, DeliveryMethod delivery, String sort) {
+        this(keyword, category, minPrice, maxPrice, condition, delivery, sort, false);
+    }
     public Specification<Item> listedItems() {
         if ((minPrice != null && minPrice.signum() < 0) || (maxPrice != null && maxPrice.signum() < 0))
             throw BusinessError.input("价格不能为负数");
@@ -21,7 +25,9 @@ public record MarketSearch(String keyword, String category, BigDecimal minPrice,
         return (item, query, cb) -> {
             var filters = new ArrayList<Predicate>();
             filters.add(cb.equal(item.get("status"), ItemStatus.LISTED));
-            if (keyword != null && !keyword.isBlank()) {
+            if (exactTitle && keyword != null && !keyword.isBlank()) {
+                filters.add(cb.equal(cb.lower(item.get("title")), keyword.strip().toLowerCase(Locale.ROOT)));
+            } else if (keyword != null && !keyword.isBlank()) {
                 String literal = keyword.strip().toLowerCase(Locale.ROOT)
                         .replace("!", "!!").replace("%", "!%").replace("_", "!_");
                 String pattern = "%" + literal + "%";

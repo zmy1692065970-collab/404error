@@ -5,7 +5,7 @@ public class BusinessError extends RuntimeException {
     public final String code;
     public final int status;
 
-    private BusinessError(int status, String code, String message) {
+    protected BusinessError(int status, String code, String message) {
         super(message);
         this.status = status;
         this.code = code;

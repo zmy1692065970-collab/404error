@@ -39,4 +39,11 @@ public class OutboxWriter {
                 draft.aggregateType(), draft.aggregateId(), draft.recipientId(), draft.title(),
                 draft.content(), draft.payload(), now, now, now) == 1;
     }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void notifyOnce(String type, String aggregateType, String id, String recipient,
+                           String occurrence, String title, String content) {
+        insert(new NotificationDraft(NotificationDraft.key(type, id, recipient, occurrence), type, null,
+                aggregateType, id, recipient, title, content, "{}"));
+    }
 }
