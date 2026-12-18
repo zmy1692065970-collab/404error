@@ -142,7 +142,7 @@ const chatError = ref('')
 let seenNegotiations = new Set()
 
 function pendingNegotiation(order) {
-  return order.status === 'PENDING_HANDOVER' && !order.handover && order.terminationRequester
+  return order.status === 'PENDING_HANDOVER' && order.terminationRequester
 }
 
 watch(orders, rows => {
@@ -1368,7 +1368,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
       </template>
       <template v-if="negotiation">
         <div class="negotiation-summary">
-          <div><strong>{{ negotiation.title }}</strong><span class="negotiation-status">交付已暂停</span></div>
+          <div><strong>{{ negotiation.title }}</strong><span class="negotiation-status">{{ negotiation.handover ? '已交付，协商取消与退货' : '交付已暂停' }}</span></div>
           <p><span>{{ negotiation.terminationRequester === user.id ? '你的取消原因' : '对方的取消原因' }}</span>{{ negotiation.terminationReason }}</p>
         </div>
         <ConsultationInbox v-if="conversation" :key="conversation.id" :user-id="user.id" :initial="conversation" focused @expired="reportError" />
@@ -1377,7 +1377,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           <span v-else>正在打开对话…</span>
         </div>
       </template>
-      <template #footer><small>{{ negotiation?.terminationRequester === user?.id ? '撤回申请后可继续交付' : '同意申请后将取消订单' }}</small>
+      <template #footer><small>{{ negotiation?.terminationRequester === user?.id ? (negotiation?.handover ? '撤回申请后可继续确认收货或申请退货' : '撤回申请后可继续交付') : '同意申请后将取消订单' }}</small>
         <el-button text @click="openOwnOrder(negotiationId); negotiationId = null">处理订单 <el-icon><ArrowRight /></el-icon></el-button></template>
     </el-dialog>
     <el-dialog v-model="showOrderDetail" width="min(560px, 94vw)" class="order-dialog" title="订单详情" :close-on-click-modal="!orderSaving" :close-on-press-escape="!orderSaving" :show-close="!orderSaving" @close="closeOrderDetail">

@@ -191,7 +191,7 @@ public class OrderService {
                         result.addAll(List.of("ACCEPT_RESCHEDULE", "DECLINE_RESCHEDULE"));
                 }
                 if (seller && order.getHandover() == null && order.getTerminationRequester() == null) result.add("HANDOVER");
-                if (!seller && order.getHandover() != null) {
+                if (order.getTerminationRequester() == null && !seller && order.getHandover() != null) {
                     if (!order.isManualReview() && !order.isItemFrozen()) result.add("COMPLETE");
                     result.add("RETURN");
                 }
@@ -399,6 +399,8 @@ public class OrderService {
         if (!user.equals(order.getBuyerId())) throw BusinessError.forbidden("只有买家可确认收货");
         if (order.getStatus() == OrderStatus.COMPLETED) return order;
         requireState(order, OrderStatus.PENDING_HANDOVER);
+        if (order.getTerminationRequester() != null)
+            throw BusinessError.conflict("正在协商取消订单，请先撤回或同意终止申请");
         return finish(order, user, "买家确认收货", true);
     }
 
@@ -556,6 +558,8 @@ public class OrderService {
         if (!actor.equals(order.getBuyerId())) throw BusinessError.forbidden("只有买家可申请退货");
         requireState(order, OrderStatus.PENDING_HANDOVER);
         if (handovers.findByOrderId(id).isEmpty()) throw BusinessError.conflict("卖家尚未登记交付");
+        if (order.getTerminationRequester() != null)
+            throw BusinessError.conflict("正在协商取消订单，请先撤回或同意终止申请");
         db.update("INSERT INTO return_request(order_id,reason) VALUES (?,?)", id, reason);
         change(order, OrderStatus.RETURNING, actor, reason);
         return order;

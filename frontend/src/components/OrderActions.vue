@@ -235,7 +235,7 @@ async function viewEvidence() {
       <p>新提议 · {{ at(order.reschedule.time) }} · {{ order.reschedule.place }}</p>
     </div>
     <p v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER'">取消原因 · {{ order.terminationReason }}</p>
-    <el-button v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER' && !order.handover" @click="emit('negotiate')">与对方沟通</el-button>
+    <el-button v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER'" @click="emit('negotiate')">与对方沟通</el-button>
     <p v-if="order.manualReview || (order.itemFrozen && ['PENDING_SELLER_CONFIRM','PENDING_HANDOVER','RETURNING','DISPUTED'].includes(order.status))">订单等待人工处理。</p>
     <p v-if="order.awaitingPhysicalReturn">等待卖家确认收到退回的实物。</p>
     <template v-if="order.hasReturnRecord">

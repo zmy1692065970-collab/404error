@@ -282,6 +282,32 @@ class S3OrderTests {
     }
 
     @Test
+    void pendingTerminationAfterDeliveryPausesCompletionAndReturn() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer");
+        String id = acceptedOrder(seller, buyer, listed(seller)), path = "/" + id;
+        String photo = key();
+        db.update("INSERT INTO handover_evidence(id,order_id,object_key) VALUES (?,?,?)", photo, id, key());
+        var delivery = new java.util.HashMap<String, Object>(Map.of(
+                "deliveryPlace", "Library",
+                "evidenceIds", List.of(photo),
+                "confirmationCode", handoverCode(buyer, path)));
+        success(request(seller, POST, path + "/handover", null, delivery));
+        success(request(seller, POST, path + "/termination", null, Map.of("reason", "买家未按约见面")));
+
+        var buyerActions = success(request(buyer, GET, "", null, null)).get(0).required("allowedActions");
+        assertFalse(buyerActions.toString().contains("COMPLETE"));
+        assertFalse(buyerActions.toString().contains("RETURN"));
+        assertTrue(buyerActions.toString().contains("AGREE_TERMINATION"));
+        assertEquals(409, request(buyer, POST, path + "/complete", key(), null).getStatusCode().value());
+        assertEquals(409, request(buyer, POST, path + "/returns", null, Map.of("reason", "不想要了")).getStatusCode().value());
+
+        success(request(seller, POST, path + "/termination/withdraw", null, null));
+        var resumed = success(request(buyer, GET, "", null, null)).get(0).required("allowedActions");
+        assertTrue(resumed.toString().contains("COMPLETE"));
+        assertTrue(resumed.toString().contains("RETURN"));
+    }
+
+    @Test
     void inspectedHandoverRequiresBuyerCodeAndEvidenceInOneTransaction() throws Exception {
         Actor seller = actor("Seller"), buyer = actor("Buyer"), other = actor("Other");
         String id = acceptedOrder(seller, buyer, listed(seller)), path = "/" + id;
