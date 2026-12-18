@@ -11,6 +11,7 @@ const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: '/', name: 'home', component: App },
+    { path: '/members/:id', name: 'member', component: App },
     { path: '/items/:id', name: 'detail', component: App },
     ...['orders', 'mine', 'publish', 'favorites', 'messages', 'profile', 'admin', 'todos', 'wanted'].map(name => ({
       path: '/' + name, name, component: App,

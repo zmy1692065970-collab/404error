@@ -6,6 +6,7 @@ import { api } from '../api/client'
 const props = defineProps({ user: Object, requestedReport: String })
 const emit = defineEmits(['handled'])
 
+const section = ref('reports')
 const sanctions = ref([])
 const appeals = ref([])
 const reports = ref([])
@@ -158,15 +159,18 @@ async function submitSupplement() {
   <div class="my-governance">
     <div class="split-title">
       <div>
-        <span class="eyebrow">COMPLIANCE</span>
-        <h2>我的处置与申诉</h2>
+        <h2>举报与申诉</h2>
       </div>
       <el-button :loading="loading" @click="load">刷新</el-button>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
+    <p v-else-if="loading" role="status">正在读取记录…</p>
     <template v-else>
-      <h3 class="governance-subtitle">处置记录</h3>
-      <el-table :data="sanctions" empty-text="暂无处置记录" style="width: 100%">
+      <div class="record-tabs" role="group" aria-label="记录类型">
+        <button v-for="[id,label,count] in [['reports','我提交的举报',reports.length],['sanctions','处置记录',sanctions.length],['appeals','申诉记录',appeals.length]]" :key="id" :aria-pressed="section === id" @click="section = id">{{ label }} <span>{{ count }}</span></button>
+      </div>
+      <p v-if="section === 'sanctions' && !sanctions.length" class="records-empty" role="status">暂无处置记录</p>
+      <el-table v-else-if="section === 'sanctions'" :data="sanctions" empty-text="暂无处置记录" style="width: 100%">
         <el-table-column label="处置" min-width="150">
           <template #default="{ row }">
             <b>{{ sanctionNames[row.type] || row.type }}</b>
@@ -199,8 +203,8 @@ async function submitSupplement() {
         </el-table-column>
       </el-table>
 
-      <h3 class="governance-subtitle">申诉记录</h3>
-      <el-table :data="appeals" empty-text="暂无申诉记录" style="width: 100%">
+      <p v-if="section === 'appeals' && !appeals.length" class="records-empty" role="status">暂无申诉记录</p>
+      <el-table v-else-if="section === 'appeals'" :data="appeals" empty-text="暂无申诉记录" style="width: 100%">
         <el-table-column prop="reason" label="申诉理由" min-width="220" />
         <el-table-column label="状态" width="120">
           <template #default="{ row }">
@@ -215,10 +219,11 @@ async function submitSupplement() {
         </el-table-column>
       </el-table>
 
-      <h3 class="governance-subtitle">我提交的举报</h3>
-      <el-table :data="reports" empty-text="暂无举报记录" style="width: 100%">
+      <p v-if="section === 'reports' && !reports.length" class="records-empty" role="status">暂无举报记录</p>
+      <el-table v-else-if="section === 'reports'" :data="reports" empty-text="暂无举报记录" style="width: 100%">
         <el-table-column prop="reportTypeLabel" label="类型" width="110" />
         <el-table-column prop="description" label="描述" min-width="240" />
+        <el-table-column prop="resolutionReason" label="处理理由" min-width="180" />
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
             <el-tag effect="plain">{{ reportStatusLabel(row) }}</el-tag>
@@ -283,15 +288,11 @@ async function submitSupplement() {
 </template>
 
 <style scoped>
-.my-governance {
-  margin-top: 28px;
-}
-
-.governance-subtitle {
-  margin: 22px 0 10px;
-  font-size: 15px;
-}
-
+.my-governance { margin:20px 0 40px; padding:clamp(18px,3vw,32px); min-width:0; background:#fff; border:1px solid var(--line); border-radius:16px; }
+.my-governance .split-title { padding:0; } .split-title h2 { font-family:inherit; font-size:20px; font-weight:600; }
+.record-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:20px 0 12px; border-bottom:1px solid var(--line); }
+.record-tabs button { padding:8px 10px; font:inherit; font-size:14px; border:0; border-bottom:2px solid transparent; background:none; color:#52635b; cursor:pointer; }
+.record-tabs button[aria-pressed=true] { color:var(--green); border-color:var(--green); font-weight:600; } .record-tabs span { font-variant-numeric:tabular-nums; } .records-empty { padding:12px 0; color:#627168; }
 .plain-list {
   margin: 8px 0 0;
   padding-left: 18px;

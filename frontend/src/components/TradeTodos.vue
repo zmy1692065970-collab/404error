@@ -9,7 +9,7 @@ const filters = ['全部','订单','商品']
 const visible = computed(() => rows.value.filter(r => tab.value === '全部' || r.group === tab.value))
 const actions = [ ['AGREE_TERMINATION','回应取消申请'], ['ACCEPT_RESCHEDULE','回应改期提议'],
   ['ACCEPT_RETURN','处理退货申请'], ['RECEIVE_RETURN','确认实物退回'], ['ACCEPT','处理接单'],
-  ['COMPLETE','确认收货'], ['HANDOVER','登记交付'], ['HANDOVER_CODE','验货后出示交付码'] ]
+  ['COMPLETE','确认收货'], ['HANDOVER','登记交付'], ['HANDOVER_CODE','验货后出示交付码'], ['REVIEW','评价交易对方'] ]
 let revision = 0
 async function refresh() {
   const token = ++revision
@@ -45,7 +45,7 @@ onBeforeUnmount(() => { revision++; document.removeEventListener('visibilitychan
     <div v-else-if="visible.length"><article v-for="row in visible" :key="row.target + row.id">
       <div><small>{{ row.label }}</small><h3>{{ row.title }}</h3><p v-if="row.detail">{{ row.detail }}</p></div>
       <el-button plain @click="emit(row.target,row.id)">去处理</el-button></article></div>
-    <div v-else-if="!errors.length" class="empty-state"><h3>这里的待办都处理完了</h3></div>
+    <div v-else-if="!errors.length" class="empty-state"><h3>{{ tab === '全部' ? '暂无待办事项' : '暂无' + tab + '待办' }}</h3></div>
   </section>
 </template>
 <style scoped>

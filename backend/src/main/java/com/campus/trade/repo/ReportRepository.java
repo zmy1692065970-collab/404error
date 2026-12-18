@@ -14,6 +14,9 @@ public interface ReportRepository
 
     List<ReportTicket> findByReporterIdOrderByCreatedAtDesc(String reporterId);
 
+    @Query("select r.id from ReportTicket r where r.reporterId=:user and r.id in :ids")
+    java.util.Set<String> ownedIds(@Param("user") String user, @Param("ids") List<String> ids);
+
     /** BR-12：举报人 24 小时滚动窗口内的举报，用于同对象去重。 */
     List<ReportTicket> findByReporterIdAndCreatedAtAfter(
             String reporterId, LocalDateTime after);

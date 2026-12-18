@@ -8,6 +8,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
+import com.campus.trade.repo.ReportRepository;
 import java.util.NoSuchElementException;
 
 /**
@@ -24,11 +26,13 @@ public class NotificationService
 
     private final NotificationRepository notifications;
     private final NotificationDispatcher dispatcher;
+    private final ReportRepository reports;
 
-    public NotificationService(NotificationRepository notifications, NotificationDispatcher dispatcher)
+    public NotificationService(NotificationRepository notifications, NotificationDispatcher dispatcher, ReportRepository reports)
     {
         this.notifications = notifications;
         this.dispatcher = dispatcher;
+        this.reports = reports;
     }
 
     /**
@@ -48,7 +52,7 @@ public class NotificationService
         Page<Notification> result = unreadOnly
                 ? notifications.findByRecipientIdAndReadFlagFalseOrderByCreatedAtDesc(userId, pageable)
                 : notifications.findByRecipientIdOrderByCreatedAtDesc(userId, pageable);
-        List<NotificationView> items = result.getContent().stream().map(NotificationView::of).toList();
+        List<NotificationView> items = views(userId, result.getContent());
         return new NotificationPage(items, result.getTotalElements(), safePage, safeSize,
                 notifications.countByRecipientIdAndReadFlagFalse(userId));
     }
@@ -71,7 +75,15 @@ public class NotificationService
             n.setReadAt(LocalDateTime.now());
             notifications.save(n);
         }
-        return NotificationView.of(n);
+        return views(userId, List.of(n)).get(0);
+    }
+
+    private List<NotificationView> views(String userId, List<Notification> rows) {
+        List<String> ids = rows.stream().filter(n -> "REPORT".equals(n.getRefType()))
+                .map(Notification::getRefId).distinct().toList();
+        Set<String> owned = ids.isEmpty() ? Set.of() : reports.ownedIds(userId, ids);
+        return rows.stream().map(n -> NotificationView.of(n, "REPORT".equals(n.getRefType())
+                && n.getRefId() != null && owned.contains(n.getRefId()))).toList();
     }
 
     /** 一键全部已读，返回本次实际更新条数 */
@@ -93,13 +105,13 @@ public class NotificationService
      * @param read      是否已读（字段名用 read，前端更直观）
      */
     public record NotificationView(String id, String title, String content, String templateCode, String transitionCode,
-                                   String refType, String refId, boolean read, String createdAt)
+                                   String refType, String refId, boolean read, String createdAt, boolean canViewReport)
     {
-        static NotificationView of(Notification n)
+        static NotificationView of(Notification n, boolean canViewReport)
         {
             return new NotificationView(n.getId(), n.getTitle(), n.getContent(), n.getTemplateCode(), n.getTransitionCode(),
                     n.getRefType(), n.getRefId(), n.isReadFlag(),
-                    n.getCreatedAt() == null ? null : n.getCreatedAt().toString());
+                    n.getCreatedAt() == null ? null : n.getCreatedAt().toString(), canViewReport);
         }
     }
 

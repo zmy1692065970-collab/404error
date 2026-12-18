@@ -1,6 +1,7 @@
 package com.campus.trade;
 
 import com.campus.trade.domain.*;
+import com.campus.trade.api.BusinessError;
 import com.campus.trade.repo.*;
 import com.campus.trade.security.JwtService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,6 +30,39 @@ class WantedBoardTests {
     @Autowired JwtService jwt;
     @Autowired ObjectMapper json;
 
+    @org.springframework.boot.test.mock.mockito.MockBean com.campus.trade.service.ItemMediaStore media;
+
+    @Test void wantedReferencePhotosAreOptionalOrderedAndValidatedBeforePublishing() throws Exception {
+        var owner = student();
+        var peer = student();
+        var form = new org.springframework.mock.web.MockMultipartFile("post", "post.json", "application/json",
+                json.writeValueAsBytes(Map.of("title", "求购画筒参考款", "description", "参考图中的背带", "budget", 25)));
+        var pixels = new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var stream = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(pixels, "png", stream);
+        var first = new org.springframework.mock.web.MockMultipartFile("images", "first.png", "image/png", stream.toByteArray());
+        stream.reset();
+        pixels.setRGB(0, 0, 0xffffff);
+        javax.imageio.ImageIO.write(pixels, "png", stream);
+        var second = new org.springframework.mock.web.MockMultipartFile("images", "second.png", "image/png", stream.toByteArray());
+        var invalid = new org.springframework.mock.web.MockMultipartFile("images", "broken.png", "image/png", new byte[]{1, 2});
+        String board = "/api/wanted";
+        send(owner, multipart(board).file(form).file(first).file(invalid), null).andExpect(status().isBadRequest());
+        send(owner, multipart(board).file(form).file(first).file(first).file(first).file(first), null).andExpect(status().isBadRequest());
+        org.mockito.Mockito.doThrow(BusinessError.upload("图片上传失败"))
+                .doNothing().when(media).put(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+        send(owner, multipart(board).file(form).file(first), null).andExpect(status().isBadGateway());
+        send(owner, get(board).param("mine", "true"), null).andExpect(jsonPath("$.data.items").isEmpty());
+        var sha = java.security.MessageDigest.getInstance("SHA-256");
+        String firstKey = java.util.HexFormat.of().formatHex(sha.digest(first.getBytes()));
+        String secondKey = java.util.HexFormat.of().formatHex(sha.digest(second.getBytes()));
+        org.mockito.Mockito.when(media.url(firstKey)).thenReturn("/photos/first");
+        org.mockito.Mockito.when(media.url(secondKey)).thenReturn("/photos/second");
+        send(owner, multipart(board).file(form).file(first).file(second), null).andExpect(status().isOk());
+        send(peer, get(board), null).andExpect(jsonPath("$.data.items[0].imageUrls[0]").value("/photos/first"))
+                .andExpect(jsonPath("$.data.items[0].imageUrls[1]").value("/photos/second"));
+    }
+
     UserAccount student() {
         return users.save(new UserAccount(UUID.randomUUID().toString().substring(0,8), "同学", "测试同学", "学院", "unused", Role.STUDENT).markDemoVerified());
     }
@@ -43,6 +77,7 @@ class WantedBoardTests {
         var form = Map.of("title","求购线性代数教材","description","第五版","budget",30);
         var published = send(buyer, post(board), form).andExpect(status().isOk()).andReturn();
         String id = json.readTree(published.getResponse().getContentAsByteArray()).at("/data/id").asText();
+        send(buyer, get(board).param("mine", "true"), null).andExpect(jsonPath("$.data.items[0].imageUrls").isEmpty());
         String inbox = board + "/" + id + "/consultations";
         send(buyer, post(inbox), null).andExpect(status().isBadRequest());
         var opened = send(seller, post(inbox), null).andExpect(status().isOk()).andReturn();
@@ -74,7 +109,7 @@ class WantedBoardTests {
         send(buyer, get(board).param("mine","true"), null).andExpect(jsonPath("$.data.items[0].replyCount").value(1));
         send(buyer, get("/api/items/"+item.getId()), null).andExpect(jsonPath("$.data.status").value("LISTED"));
         send(buyer, post("/api/orders").header("Idempotency-Key", UUID.randomUUID().toString()),
-                Map.of("itemId",item.getId(),"expectedPrice",10,"agreedDeliveryTime","2027-01-01T10:00:00","agreedDeliveryPlace","图书馆"))
+                Map.of("itemId",item.getId(),"expectedPrice",10,"agreedDeliveryTime",java.time.LocalDateTime.now().plusDays(1).toString(),"agreedDeliveryPlace","图书馆"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.data.status").value("PENDING_SELLER_CONFIRM"));
         send(buyer, get(path + "/messages"), null).andExpect(jsonPath("$.data[0].itemStatus").value("RESERVED"));
         send(buyer, put(board + "/" + id + "/close"), null).andExpect(status().isOk());

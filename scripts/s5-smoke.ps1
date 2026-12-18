@@ -397,7 +397,6 @@ try
     Invoke-Api -Method Post -Path "/api/orders/$orderId/handover" -Token $seller.token -Body @{
         confirmationCode   = $handoverCode.code
         evidenceIds        = @($evidenceId)
-        actualDeliveryTime = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
         deliveryPlace      = '图书馆一楼'
     } | Out-Null
     $handoverNotices = @(Wait-Notification -Token $buyer.token -TemplateCode 'ORDER_HANDOVER_RECORDED' -RefId $orderId)

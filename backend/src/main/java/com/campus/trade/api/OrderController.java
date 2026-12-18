@@ -65,7 +65,7 @@ public class OrderController {
 
     @PostMapping("/{id}/paid")
     public ApiResponse<?> paid(Authentication actor, @PathVariable String id) {
-        return ApiResponse.ok(orders.markPaid(actor.getName(), id));
+        throw new BusinessError(410, "FEATURE_RETIRED", "线下收款登记已停用");
     }
 
     @PostMapping("/{id}/reschedules")

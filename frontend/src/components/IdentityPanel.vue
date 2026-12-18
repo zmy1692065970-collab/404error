@@ -129,14 +129,14 @@ function save() {
       <h2>个人资料与校园认证</h2>
       <button type="button" :disabled="busy" @click="act()">刷新</button>
     </header>
-    <p>
-      {{ user.nickname }} · {{ user.college }} ·
-      {{ accounts[user.accountStatus] || user.accountStatus }}
-    </p>
-    <p v-if="user.verificationSource">认证来源：{{ sources[user.verificationSource] }}</p>
+    <div class="identity-summary">
+      <span class="identity-avatar" aria-hidden="true">{{ user.nickname?.slice(-1) }}</span>
+      <div><strong>{{ user.nickname }}</strong><p>{{ user.college }}<span v-if="user.verificationSource"> · {{ sources[user.verificationSource] || user.verificationSource }}</span></p></div>
+      <span class="account-status">{{ accounts[user.accountStatus] || user.accountStatus }}</span>
+    </div>
     <form
       v-if="user.verificationStatus === 'VERIFIED' && user.accountStatus === 'ACTIVE'"
-      @submit.prevent="save"
+      class="profile-fields" @submit.prevent="save"
     >
       <label
         >昵称<input v-model.trim="profile.nickname" required minlength="2" maxlength="16"
@@ -204,43 +204,16 @@ function save() {
   </section>
 </template>
 <style scoped>
-.identity-panel {
-  display: grid;
-  gap: 0.8rem;
-  padding: 1.2rem;
-  background: white;
-  border: 1px solid #d8e2dc;
-  border-radius: 12px;
-}
-header,
-form {
-  display: flex;
-  align-items: end;
-  gap: 0.7rem;
-  flex-wrap: wrap;
-}
-.email-verification h3 {
-  flex-basis: 100%;
-}
-header {
-  justify-content: space-between;
-  align-items: center;
-}
-h2,
-h3,
-p {
-  margin: 0;
-}
-label {
-  display: grid;
-  gap: 0.25rem;
-}
-input,
-button {
-  font: inherit;
-  padding: 0.45rem 0.7rem;
-}
-button {
-  cursor: pointer;
-}
+.identity-panel { padding:clamp(18px,3vw,32px); border:1px solid var(--line); border-radius:16px; background:white; }
+header,.identity-summary { display:flex; align-items:center; gap:14px; }
+header { justify-content:space-between; } h2,h3,p { margin:0; } h2 { font-size:20px; }
+.identity-summary { margin:18px 0; padding:16px; border-radius:10px; background:#eef4ef; }
+.identity-avatar { display:grid; place-items:center; width:44px; height:44px; flex:none; background:var(--green); color:white; border-radius:50%; font-size:20px; }
+.identity-summary p { margin-top:4px; font-size:13px; color:#52645b; }.account-status { margin-left:auto; font-size:13px; color:var(--green); }
+form { display:flex; flex-wrap:wrap; align-items:end; gap:14px; margin-top:16px; } .profile-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+label { display:grid; min-width:0; gap:6px; color:#40584e; font-size:14px; } input { width:100%; box-sizing:border-box; padding:9px 12px; border:1px solid #bacabe; border-radius:7px; color:var(--ink); font:inherit; }
+input:focus-visible { outline:2px solid var(--green); outline-offset:1px; }
+button { padding:8px 15px; border:1px solid var(--line); border-radius:7px; background:white; color:var(--green); font:inherit; font-size:14px; cursor:pointer; }
+form button:last-child { background:var(--green); color:white; } .profile-fields button { grid-column:1/-1; justify-self:end; } button:disabled { opacity:.55; cursor:default; } [role=status] { margin-top:10px; } .email-verification h3 { flex-basis:100%; }
+@media(max-width:600px){ .profile-fields { grid-template-columns:1fr; } }
 </style>

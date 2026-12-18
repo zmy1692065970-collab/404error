@@ -2,41 +2,7 @@
 <project version="4">
   <component name="ChangeListManager">
     <list default="true" id="3d238170-3f07-400a-baee-3e68e2bde40d" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/BusinessError.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/BusinessError.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/ConsultationController.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/ConsultationController.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/HandoverRequest.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/HandoverRequest.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/ItemController.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/ItemController.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/OrderController.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/OrderController.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/OrderRequest.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/OrderRequest.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/ReviewQueueController.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/api/ReviewQueueController.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/domain/AuditRecord.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/domain/AuditRecord.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/domain/Favorite.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/domain/Favorite.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/domain/Item.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/domain/Item.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/domain/OrderTicket.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/domain/OrderTicket.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/notify/OutboxWriter.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/notify/OutboxWriter.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/repo/AuditRepository.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/repo/AuditRepository.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/repo/FavoriteRepository.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/repo/FavoriteRepository.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/ConsultationService.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/ConsultationService.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/ItemService.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/ItemService.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/MarketSearch.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/MarketSearch.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/OrderMaintenanceJob.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/OrderMaintenanceJob.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/OrderService.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/OrderService.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/RestorationService.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/main/java/com/campus/trade/service/RestorationService.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/ConsultationTests.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/ConsultationTests.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/ItemLifecycleTests.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/ItemLifecycleTests.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/S3OrderTests.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/S3OrderTests.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/TradeRulesTests.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/TradeRulesTests.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/config/NotificationMigrationHistoryTests.java" beforeDir="false" afterPath="$PROJECT_DIR$/backend/src/test/java/com/campus/trade/config/NotificationMigrationHistoryTests.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/frontend/src/App.vue" beforeDir="false" afterPath="$PROJECT_DIR$/frontend/src/App.vue" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/frontend/src/components/ConsultationInbox.vue" beforeDir="false" afterPath="$PROJECT_DIR$/frontend/src/components/ConsultationInbox.vue" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/frontend/src/components/MarketEditor.vue" beforeDir="false" afterPath="$PROJECT_DIR$/frontend/src/components/MarketEditor.vue" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/frontend/src/components/OrderActions.vue" beforeDir="false" afterPath="$PROJECT_DIR$/frontend/src/components/OrderActions.vue" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/frontend/src/components/OrderAppointment.vue" beforeDir="false" afterPath="$PROJECT_DIR$/frontend/src/components/OrderAppointment.vue" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/frontend/src/components/SellerItems.vue" beforeDir="false" afterPath="$PROJECT_DIR$/frontend/src/components/SellerItems.vue" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/frontend/src/main.js" beforeDir="false" afterPath="$PROJECT_DIR$/frontend/src/main.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/frontend/src/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/frontend/src/styles.css" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/frontend/src/views/NotificationCenter.vue" beforeDir="false" afterPath="$PROJECT_DIR$/frontend/src/views/NotificationCenter.vue" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/scripts/s5-smoke.ps1" beforeDir="false" afterPath="$PROJECT_DIR$/scripts/s5-smoke.ps1" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -46,23 +12,23 @@
   <component name="Git.Settings">
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
-  <component name="ProjectColorInfo"><![CDATA[{
-  "associatedIndex": 0
-}]]></component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 0
+}</component>
   <component name="ProjectId" id="3NYcYTDCHNrYynxAPs6Ovz7lDeK" />
   <component name="ProjectViewState">
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent"><![CDATA[{
-  "keyToString": {
-    "RunOnceActivity.ShowReadmeOnStart": "true",
-    "RunOnceActivity.git.unshallow": "true",
-    "git-widget-placeholder": "main",
-    "ignore.virus.scanning.warn.message": "true",
-    "kotlin-language-version-configured": "true"
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;main&quot;,
+    &quot;ignore.virus.scanning.warn.message&quot;: &quot;true&quot;,
+    &quot;kotlin-language-version-configured&quot;: &quot;true&quot;
   }
-}]]></component>
+}</component>
   <component name="SharedIndexes">
     <attachedChunks>
       <set>

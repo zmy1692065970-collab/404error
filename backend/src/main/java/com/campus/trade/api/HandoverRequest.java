@@ -8,7 +8,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public record HandoverRequest(
-        @NotNull LocalDateTime actualDeliveryTime,
+        LocalDateTime actualDeliveryTime,
         @NotBlank @Size(max = 255) String deliveryPlace,
         DeliveryMethod deliveryMethod,
         @NotNull @Size(min = 1, max = 3) List<@NotBlank String> evidenceIds,

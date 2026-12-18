@@ -258,9 +258,9 @@ class S3OrderTests {
                 "deliveryPlace", "Library", "evidenceIds", List.of(photo), "confirmationCode", handoverCode(buyer, path)));
         var staleActions = success(request(seller, GET, "", null, null)).get(0).required("allowedActions");
         assertTrue(staleActions.toString().contains("HANDOVER"));
-        assertTrue(staleActions.toString().contains("MARK_PAID"));
+        assertFalse(staleActions.toString().contains("MARK_PAID"));
         success(request(buyer, POST, path + "/termination", null, Map.of("reason", "行程改变")));
-        assertEquals(409, request(seller, POST, path + "/paid", null, null).getStatusCode().value());
+        assertEquals(410, request(seller, POST, path + "/paid", null, null).getStatusCode().value());
         assertEquals(409, request(seller, POST, path + "/deliveries", null, delivery).getStatusCode().value());
         assertEquals(409, request(buyer, POST, path + "/handover-code", null, null).getStatusCode().value());
         var refreshed = success(request(seller, GET, "", null, null)).get(0);
@@ -355,24 +355,6 @@ class S3OrderTests {
     }
 
     @Test
-    void pendingTerminationBlocksOfflinePaymentUntilWithdrawal() {
-        Actor seller = actor("Seller"), buyer = actor("Buyer");
-        String id = acceptedOrder(seller, buyer, listed(seller)), path = "/" + id;
-        success(request(buyer, POST, path + "/termination", null, Map.of("reason", "暂缓交易")));
-        assertEquals(409, request(seller, POST, path + "/paid", null, null).getStatusCode().value());
-        JsonNode view = success(request(seller, GET, "", null, null)).get(0);
-        assertFalse(view.required("paidOffline").asBoolean());
-        assertFalse(view.required("allowedActions").toString().contains("MARK_PAID"));
-        assertEquals(0, count("SELECT COUNT(*) FROM state_transition_log WHERE entity_type='OFFLINE_PAYMENT' AND entity_id=?", id));
-
-        success(request(buyer, POST, path + "/termination/withdraw", null, null));
-        assertTrue(success(request(seller, GET, "", null, null)).get(0).required("allowedActions").toString().contains("MARK_PAID"));
-        for (int attempt = 0; attempt < 2; attempt++)
-            assertTrue(success(request(seller, POST, path + "/paid", null, null)).required("paidOffline").asBoolean());
-        assertEquals(1, count("SELECT COUNT(*) FROM state_transition_log WHERE entity_type='OFFLINE_PAYMENT' AND entity_id=?", id));
-    }
-
-    @Test
     void rescheduleRequiresConsentForTheExactProposalAndPreservesOriginalUntilAccepted() {
         Actor buyer = actor("Buyer"), seller = actor("Seller"), other = actor("Other");
         String path = "/" + acceptedOrder(seller, buyer, listed(seller)) + "/reschedules";
@@ -434,7 +416,8 @@ class S3OrderTests {
     void bothPartiesSeeEarlierPaymentAndPendingRequestAfterNewLogin() {
         Actor buyer = actor("Buyer"), seller = actor("Seller");
         String path = "/" + acceptedOrder(seller, buyer, listed(seller));
-        success(request(seller, POST, path + "/paid", null, null));
+        db.update("UPDATE order_ticket SET paid_offline=true WHERE id=?", path.substring(1));
+        db.update("INSERT INTO state_transition_log(entity_type,entity_id,next_state,actor_id) VALUES ('OFFLINE_PAYMENT',?,'RECORDED',?)", path.substring(1), seller.id());
         success(request(seller, POST, path + "/termination", null, Map.of("reason", "时间冲突")));
         for (Actor party : List.of(loginAgain(buyer), loginAgain(seller))) {
             var order = success(request(party, GET, "", null, null)).get(0);
@@ -533,6 +516,7 @@ class S3OrderTests {
         assertEquals(ItemStatus.SOLD,items.findById(item).orElseThrow().getStatus());
         assertEquals(1,count("SELECT COUNT(*) FROM handover_record WHERE order_id=? AND buyer_confirmed=false",id));
         assertEquals("UPHOLD",success(request(buyer,GET,path+"/returns",null,null)).get(0).required("decision").asText());
+        assertTrue(success(request(buyer, GET, "", null, null)).get(0).required("hasReturnRecord").asBoolean());
     }
 
     @Test
@@ -872,6 +856,36 @@ class S3OrderTests {
     }
 
     @Test
+    void orderTimesMustFollowTheTransactionAndNormalCompletionHasNoReturn() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer");
+        String item = listed(seller);
+        String past = LocalDateTime.now().minusDays(1).toString();
+        var invalid = Map.of("itemId", item, "agreedDeliveryTime", past, "agreedDeliveryPlace", "南门");
+        assertEquals(400, request(buyer, POST, "", key(), invalid).getStatusCode().value());
+        String id = success(request(buyer, POST, "", key(), orderBody(item))).required("id").asText();
+        String path = "/" + id;
+        var oldMeeting = Map.of("agreedDeliveryTime", past, "agreedDeliveryPlace", "南门");
+        assertEquals(400, request(seller, POST, path + "/seller-confirm", null, oldMeeting).getStatusCode().value());
+        success(request(seller, POST, path + "/seller-confirm", null, null));
+        assertEquals(400, request(buyer, POST, path + "/reschedules", null, oldMeeting).getStatusCode().value());
+        String photo = key();
+        db.update("INSERT INTO handover_evidence(id,order_id,object_key) VALUES (?,?,?)", photo, id, key());
+        var delivery = new java.util.HashMap<String,Object>(Map.of("deliveryPlace", "南门",
+                "evidenceIds", List.of(photo), "confirmationCode", handoverCode(buyer, path)));
+        for (String invalidTime : List.of(past, LocalDateTime.now().plusDays(1).toString())) {
+            delivery.put("actualDeliveryTime", invalidTime);
+            assertEquals(400, request(seller, POST, path + "/handover", null, delivery).getStatusCode().value());
+        }
+        delivery.remove("actualDeliveryTime");
+        LocalDateTime before = LocalDateTime.now();
+        var actual = LocalDateTime.parse(success(request(seller, POST, path + "/handover", null, delivery))
+                .required("actualDeliveryTime").asText());
+        assertFalse(actual.isBefore(before) || actual.isAfter(LocalDateTime.now()));
+        success(request(buyer, POST, path + "/complete", key(), null));
+        assertFalse(success(request(buyer, GET, "", null, null)).get(0).required("hasReturnRecord").asBoolean());
+    }
+
+    @Test
     void buyerReadsSellersRevisedMeetingAfterConfirmingThroughThePageEndpoint() {
         Actor seller = actor("Seller");
         Actor buyer = actor("Buyer");
@@ -917,10 +931,6 @@ class S3OrderTests {
                 LocalDateTime.parse(meeting.get("agreedDeliveryTime")),
                 LocalDateTime.parse(accepted.required("agreedDeliveryTime").asText()));
         assertTrue(
-                success(request(seller, POST, path + "/paid", key(), null))
-                        .required("paidOffline")
-                        .asBoolean());
-        assertTrue(
                 request(buyer, POST, path + "/confirm", key(), null)
                         .getStatusCode()
                         .is4xxClientError());
@@ -933,7 +943,7 @@ class S3OrderTests {
         var handover =
                 Map.of(
                         "actualDeliveryTime",
-                        LocalDateTime.now().minusMinutes(1).withNano(0).toString(),
+                        LocalDateTime.now().toString(),
                         "deliveryPlace",
                         "Library",
                         "evidenceIds",
@@ -1057,6 +1067,17 @@ class S3OrderTests {
                         buyer.id()));
         for (Actor participant : List.of(seller, buyer)) {
             String publicItem = listed(participant);
+            HttpHeaders headers = new HttpHeaders();
+            headers.setBearerAuth((participant.equals(seller) ? buyer : seller).token());
+            String url = "/api/members/" + participant.id() + "/reviews";
+            var profile = success(http.exchange(url, GET, new HttpEntity<>(headers), JsonNode.class));
+            assertEquals(1, profile.required("total").asInt());
+            var entry = profile.at("/entries/0");
+            assertEquals("匿名用户", entry.required("author").asText());
+            assertEquals("Met on time", entry.required("content").asText());
+            assertEquals(participant.equals(seller) ? "SELLER" : "BUYER", entry.required("memberRole").asText());
+            assertFalse(entry.has("reviewerId") || entry.has("orderId"));
+            assertTrue(success(http.exchange(url + "?page=2", GET, new HttpEntity<>(headers), JsonNode.class)).required("entries").isEmpty());
             JsonNode credit =
                     success(http.getForEntity("/api/items/" + publicItem, JsonNode.class));
             assertEquals(1, credit.required("sellerCompletedTrades").intValue());

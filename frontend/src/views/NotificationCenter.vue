@@ -14,6 +14,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Bell, ChatDotRound, Clock, Goods, Select, Tickets, User, Warning } from '@element-plus/icons-vue'
 import { notificationApi } from '../api/notifications'
+import { api } from '../api/client'
 
 const emit = defineEmits(['open-order', 'open-item', 'changed'])
 const props = defineProps({ admin: Boolean })
@@ -33,6 +34,23 @@ const items = ref([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(10)
+const reportId = ref('')
+const reportDetail = ref(null)
+const reportError = ref('')
+let reportRequest = 0
+
+async function loadReport(id) {
+    const request = ++reportRequest
+    reportId.value = id
+    reportDetail.value = null
+    reportError.value = ''
+    try {
+        const detail = await api.request('/reports/' + encodeURIComponent(id))
+        if (request === reportRequest) reportDetail.value = detail
+    } catch (e) {
+        if (request === reportRequest) reportError.value = e.message
+    }
+}
 const unreadOnly = ref(false)
 const unread = ref(0)
 
@@ -412,6 +430,7 @@ onMounted(async () =>
                     </div>
 
                     <div class="notify-actions">
+                        <el-button v-if="item.canViewReport" size="small" type="primary" plain @click.stop="loadReport(item.refId); readOne(item)">查看举报详情</el-button>
                         <el-button v-if="item.refType === 'ORDER' && item.refId" size="small" type="primary" plain
                                    @click.stop="openOrder(item)">查看订单</el-button>
                         <el-button v-if="item.refType === 'ITEM' && ['FAVORITE_PRICE_DROP', 'RESTOCK_MATCH', 'PRICE_OFFER', 'WANTED_REPLY'].includes(item.templateCode) && item.refId" size="small" type="primary" plain @click.stop="openOrder(item)">查看商品</el-button>
@@ -493,6 +512,17 @@ onMounted(async () =>
                 </el-table>
             </div>
         </template>
+        <el-dialog :model-value="Boolean(reportId)" title="举报详情" width="min(480px, 94vw)" @close="reportId = ''; reportRequest++">
+            <div v-if="reportError" role="alert">{{ reportError }} <el-button link @click="loadReport(reportId)">重试</el-button></div>
+            <div v-else-if="reportDetail" class="report-result">
+                <el-tag>{{ reportDetail.statusLabel }}</el-tag>
+                <h3>{{ reportDetail.status === 'DISMISSED' ? '未认定违规的原因' : '处理说明' }}</h3>
+                <p>{{ reportDetail.resolutionReason || reportDetail.evidenceRequestReason || (reportDetail.resolvedAt ? '此记录未附处理说明。' : '等待平台核实。') }}</p>
+                <small v-if="reportDetail.resolvedAt">处理时间 · {{ formatTime(reportDetail.resolvedAt) }}</small>
+                <hr /><h4>{{ reportDetail.reportTypeLabel }} · 举报内容</h4><p>{{ reportDetail.description }}</p>
+            </div>
+            <p v-else role="status">正在读取举报详情…</p>
+        </el-dialog>
     </section>
 </template>
 

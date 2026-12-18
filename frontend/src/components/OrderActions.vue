@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../api/client'
 import { deliveryMethods } from '../data/tradeLabels'
+import { nextMeetingMinute } from '../data/meetingTime'
 
 const props = defineProps({ order: Object, userId: String })
 const emit = defineEmits(['refresh', 'expired', 'busy', 'negotiate'])
@@ -18,7 +19,6 @@ const paths = {
   HANDOVER_CODE: 'handover-code',
   COMPLETE: 'complete',
   REVIEW: 'reviews',
-  MARK_PAID: 'paid',
 }
 const names = {
   RESCHEDULE: '申请改期', ACCEPT_RESCHEDULE: '同意改期', DECLINE_RESCHEDULE: '拒绝改期',
@@ -32,7 +32,6 @@ const names = {
   HANDOVER_CODE: '验货后生成确认码',
   COMPLETE: '确认收货',
   REVIEW: '评价对方',
-  MARK_PAID: '登记线下收款',
 }
 const cancellation = {
   'cancelled by buyer': '买家已取消',
@@ -42,7 +41,6 @@ const cancellation = {
 const warnings = {
   CANCEL: '确认取消本次预订？',
   COMPLETE: '请确认已经收到并验过商品。',
-  MARK_PAID: '请确认已经收到这笔订单的线下款项。',
 }
 const at = (value) => value?.replace('T', ' ').slice(0, 16)
 const available = computed(() =>
@@ -51,6 +49,7 @@ const available = computed(() =>
 const action = ref('')
 const proposalId = ref(null)
 const time = ref('')
+const earliestMeeting = ref(nextMeetingMinute())
 const place = ref('')
 const confirmationCode = ref('')
 const issuedCode = ref(null)
@@ -64,7 +63,15 @@ const uploads = ref([])
 const busy = ref(false)
 const error = ref('')
 const caseDetail = ref(null)
-const caseRead = ref(false)
+const handoverTimeIssue = computed(() => {
+  const { handover, createdAt, completedAt, cancelledAt } = props.order
+  if (!handover) return ''
+  const actual = Date.parse(handover.actualDeliveryTime)
+  if (!Number.isFinite(actual)) return '历史记录缺少有效的交付时间，待核实'
+  if (actual < Date.parse(createdAt)) return '历史记录的交付时间早于下单时间，待核实'
+  if (actual > Date.parse(completedAt || cancelledAt) || actual > Date.now()) return '历史记录的交付时间超出交易时段，待核实'
+  return ''
+})
 const evidence = ref(null)
 const photoBusy = ref(false)
 const base = computed(() => '/orders/' + encodeURIComponent(props.order.id))
@@ -91,6 +98,7 @@ function choose(next) {
   error.value = ''
   reason.value = ''
   action.value = next
+  earliestMeeting.value = nextMeetingMinute()
   proposalId.value = props.order.reschedule?.id
   time.value = ['RESCHEDULE', 'ACCEPT'].includes(next) ? props.order.agreedDeliveryTime?.slice(0, 16) || '' : ''
   place.value = ['RESCHEDULE', 'ACCEPT', 'HANDOVER'].includes(next) ? props.order.agreedDeliveryPlace || '' : ''
@@ -121,6 +129,8 @@ async function commandBody() {
   switch (action.value) {
     case 'ACCEPT':
     case 'RESCHEDULE':
+      earliestMeeting.value = nextMeetingMinute()
+      if (time.value < earliestMeeting.value) throw new Error('约定交付时间已过，请重新选择')
       return { agreedDeliveryTime: time.value, agreedDeliveryPlace: place.value }
     case 'TERMINATE':
     case 'RETURN':
@@ -147,7 +157,6 @@ async function commandBody() {
         entry.id = uploaded.id
       }
       return {
-        actualDeliveryTime: time.value,
         deliveryPlace: place.value,
         deliveryMethod: props.order.deliveryMethod,
         confirmationCode: props.order.deliveryMethod === 'IN_PERSON' ? confirmationCode.value : undefined,
@@ -201,7 +210,6 @@ async function submit() {
 async function viewCase() {
   try {
     caseDetail.value = (await api.request(base.value + '/returns'))[0] || null
-    caseRead.value = true
   } catch (e) { showError(e) }
 }
 
@@ -230,9 +238,8 @@ async function viewEvidence() {
     <el-button v-if="order.terminationRequester && order.status === 'PENDING_HANDOVER' && !order.handover" @click="emit('negotiate')">与对方沟通</el-button>
     <p v-if="order.manualReview || (order.itemFrozen && ['PENDING_SELLER_CONFIRM','PENDING_HANDOVER','RETURNING','DISPUTED'].includes(order.status))">订单等待人工处理。</p>
     <p v-if="order.awaitingPhysicalReturn">等待卖家确认收到退回的实物。</p>
-    <template v-if="order.handover && ['RETURNING','DISPUTED','COMPLETED','CANCELLED'].includes(order.status)">
+    <template v-if="order.hasReturnRecord">
       <el-button plain @click="viewCase">查看退货记录</el-button>
-      <p v-if="caseRead && !caseDetail">此订单没有退货记录。</p>
       <p v-if="caseDetail">买家申请 · {{ caseDetail.buyerReason }}<br />卖家答复 · {{ caseDetail.sellerResponse || '待答复' }}<br v-if="caseDetail.decision" />{{ caseDetail.decision ? '裁决 · ' + (caseDetail.decision === 'UPHOLD' ? '交易有效' : '撤销交易') + ' · ' + caseDetail.reason : '' }}</p>
     </template>
     <p v-if="order.cancelReason">
@@ -240,6 +247,7 @@ async function viewEvidence() {
     </p>
     <template v-if="order.handover">
       <h4>交付记录</h4>
+      <p v-if="handoverTimeIssue" class="trade-error">{{ handoverTimeIssue }}</p>
       <p>
         {{ at(order.handover.actualDeliveryTime) }} · {{ order.handover.deliveryPlace }} ·
         {{ deliveryMethods[order.handover.deliveryMethod] }}
@@ -294,10 +302,8 @@ async function viewEvidence() {
       <fieldset :disabled="busy">
         <legend>{{ names[action] }}</legend>
         <template v-if="['ACCEPT', 'HANDOVER', 'RESCHEDULE'].includes(action)">
-          <label
-            >{{ action === 'HANDOVER' ? '实际交付时间' : '约定交付时间'
-            }}<input v-model="time" type="datetime-local" required
-          /></label>
+          <p v-if="action === 'HANDOVER'">请在实际交付后提交，系统会记录提交时间。</p>
+          <label v-else>约定交付时间<input v-model="time" type="datetime-local" :min="earliestMeeting" @focus="earliestMeeting = nextMeetingMinute()" required /></label>
           <label
             >{{ action === 'HANDOVER' ? '实际交付地点' : '约定交付地点'
             }}<input v-model.trim="place" required maxlength="255"

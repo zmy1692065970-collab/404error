@@ -2,6 +2,7 @@ package com.campus.trade;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -208,7 +209,7 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
                                 "itemId",
                                 itemId,
                                 "agreedDeliveryTime",
-                                "2026-12-01T10:00:00",
+                                LocalDateTime.now().plusDays(1).toString(),
                                 "agreedDeliveryPlace",
                                 "图书馆一楼"));
         String response =
@@ -349,7 +350,7 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
     }
 
     @Test
-    void sellerCanMarkOfflinePayment() throws Exception {
+    void offlinePaymentRegistrationIsRetired() throws Exception {
         Session seller = register("20269003");
         Session buyer = register("20269004");
         String orderId = createOrder(buyer, listedItem(seller.userId()).getId());
@@ -357,10 +358,9 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         mvc.perform(
                         post("/api/orders/" + orderId + "/paid")
                                 .header("Authorization", "Bearer " + seller.token()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.paidOffline").value(true));
+                .andExpect(status().isGone());
 
-        assertTrue(orders.findById(orderId).orElseThrow().isPaidOffline());
+        assertFalse(orders.findById(orderId).orElseThrow().isPaidOffline());
     }
 
     @Test
@@ -434,7 +434,7 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         mvc.perform(
                         post("/api/orders/" + orderId + "/paid")
                                 .header("Authorization", "Bearer " + seller.token()))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isGone());
     }
 
     @Test
@@ -447,7 +447,7 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         String proof = java.util.UUID.randomUUID().toString();
         db.update("INSERT INTO handover_evidence(id,order_id,object_key) VALUES (?,?,?)", proof, id, proof);
         orderService.handover(seller.userId(), id, new com.campus.trade.api.HandoverRequest(
-                LocalDateTime.now(), "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(proof),
+                null, "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(proof),
                 orderService.issueHandoverCode(buyer.userId(), id).code()));
         orderService.complete(buyer.userId(), id);
         orderService.complete(buyer.userId(), id);
@@ -483,7 +483,7 @@ SELECT COUNT(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id
         mvc.perform(get(path).header("Authorization", "Bearer " + buyer.token()))
                 .andExpect(jsonPath("$.data.length()").value(0));
         orderService.handover(seller.userId(), orderId, new com.campus.trade.api.HandoverRequest(
-                LocalDateTime.now(), "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(id),
+                null, "图书馆", DeliveryMethod.IN_PERSON, java.util.List.of(id),
                 orderService.issueHandoverCode(buyer.userId(), orderId).code()));
         String links = mvc.perform(get(path).header("Authorization", "Bearer " + buyer.token()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(id))

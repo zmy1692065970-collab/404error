@@ -16,6 +16,7 @@ import OrderActions from './components/OrderActions.vue'
 import PriceOffers from './components/PriceOffers.vue'
 import SellerItems from './components/SellerItems.vue'
 import OrderAppointment from './components/OrderAppointment.vue'
+import MemberReviews from './views/MemberReviews.vue'
 import NoticeInbox from './components/NoticeInbox.vue'
 import NotificationCenter from './views/NotificationCenter.vue'
 import RestockSubscriptions from './components/RestockSubscriptions.vue'
@@ -149,7 +150,9 @@ watch(orders, rows => {
   const active = new Set(pending.map(row => row.id))
   for (const id of seenNegotiations) if (!active.has(id)) seenNegotiations.delete(id)
   if (negotiationId.value && !active.has(negotiationId.value)) negotiationId.value = null
-  if (negotiationId.value) return
+  // 待办与订单详情已有取消入口，自动对话框会遮住正在处理的订单。
+  if (showOrderDetail.value && active.has(selectedOrderId.value)) seenNegotiations.add(selectedOrderId.value)
+  if (negotiationId.value || showOrderDetail.value || route.name === 'todos') return
   const next = pending.find(row => !seenNegotiations.has(row.id))
   if (next) {
     seenNegotiations.add(next.id)
@@ -219,6 +222,7 @@ const pageMeta = computed(() => {
       orders: ['我的订单', '每一次交接，都值得被认真记录'],
       todos: ['我的待办', '处理交易请求、买家报价和被驳回的商品'],
       wanted: ['校园求购', '发布你想找的物品，私聊商量价格和交付方式'],
+      member: ['交易主页', '查看这位同学作为买家和卖家收到的评价'],
       profile: ['个人中心', '管理资料、认证与交易记录'],
       admin: ['治理工作台', '审核商品、受理举报，共同维护校园交易秩序'],
     })[page.value] || ['拾光校园', '让闲置找到下一位主人']
@@ -272,7 +276,7 @@ function navigate(target) {
 
 function allowedPage(target) {
   if (
-    ['orders', 'publish', 'admin', 'profile', 'messages', 'favorites', 'mine', 'todos', 'wanted'].includes(target) &&
+    ['orders', 'publish', 'admin', 'profile', 'messages', 'favorites', 'mine', 'todos', 'wanted', 'member'].includes(target) &&
     !requireLogin()
   )
     return
@@ -635,7 +639,6 @@ function orderRow(record) {
     negotiationHint: negotiating && (record.terminationRequester === user.value?.id
       ? '等待' + responderRole + '处理，你可以撤回申请。'
       : requesterRole + '申请取消，你可以与对方沟通或同意取消。'),
-    paidAt: record.tradeEvents?.find(event => event.action === 'PAID')?.recordedAt,
     buyer: participantName(record.buyerNickname, record.buyerId),
     seller: participantName(record.sellerNickname, record.sellerId),
     delivery: deliveryMethods[record.deliveryMethod] || '尚未约定',
@@ -913,6 +916,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item @click="navigate('profile')">个人中心</el-dropdown-item>
+                <el-dropdown-item v-if="studentView" @click="router.push({ name: 'member', params: { id: user.id } })">我的交易主页</el-dropdown-item>
                 <el-dropdown-item v-if="studentView" @click="navigate('todos')">我的待办</el-dropdown-item>
                 <el-dropdown-item v-if="studentView" class="mobile-wanted-link" @click="navigate('wanted')">校园求购</el-dropdown-item>
                 <el-dropdown-item v-if="studentView" @click="navigate('mine')">我的商品</el-dropdown-item>
@@ -928,7 +932,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
       </div>
     </header>
 
-    <div v-if="page !== 'home' && page !== 'detail'" class="page-heading" :class="{ 'workbench-banner': page === 'admin' }">
+    <div v-if="page !== 'home' && page !== 'detail'" class="page-heading" :class="{ 'workbench-banner': page === 'admin', 'space-heading': ['favorites','profile','todos'].includes(page) }">
       <div class="content-width">
         <div>
           <span class="eyebrow">{{ page === 'admin' ? (canAudit ? '审核员工作区' : '管理员工作区') : '拾光 · 个人空间' }}</span>
@@ -1078,8 +1082,9 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
                   <b>{{ selectedItem.seller }}</b>
                   <small>{{ selectedItem.sellerSchool }}</small>
                   <small v-if="selectedItem.completedTrades != null">已完成 {{ selectedItem.completedTrades }} 笔交易</small>
-                  <small>卖家评价 · {{ selectedItem.sellerRating }}</small>
+                  <small>交易评价 · {{ selectedItem.sellerRating }}</small>
                   <small v-if="selectedItem.ratingBreakdown">{{ selectedItem.ratingBreakdown }}</small>
+                  <button v-if="selectedItem.sellerId" class="member-link" @click="requireLogin() && router.push({ name: 'member', params: { id: selectedItem.sellerId } })">查看评价主页 ›</button>
                 </div>
                 <el-button v-if="!user || (canStartTrade && selectedItem.sellerId !== user.id)" text :loading="startingConsultation" @click="startConsultation(selectedItem)">
                   咨询卖家
@@ -1120,35 +1125,32 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
         </div>
       </template>
 
-      <template v-else-if="page === 'favorites'">
-        <RestockSubscriptions v-if="canReadTrades" :key="user.id" :editable="canStartTrade" :categories="categoryRows" @expired="reportError" />
-        <div class="split-title"><h2>收藏记录</h2><el-button :loading="favoriteLoading" @click="loadFavorites">刷新收藏</el-button></div>
-        <el-alert v-if="favoriteError" :title="favoriteError" type="error" :closable="false">
-          <el-button v-if="user.role === 'STUDENT' && user.verificationStatus !== 'VERIFIED'" link @click="navigate('profile')">查看认证进度</el-button>
-        </el-alert>
-        <div v-else-if="favoriteLoading" class="empty-state">正在读取收藏…</div>
-        <div v-else-if="favoriteRows.length" class="item-grid favorites-grid">
-          <article v-for="row in favoriteRows" :key="row.id" class="item-card">
-            <template v-if="row.status === 'LISTED' && row.item">
-              <div class="item-image" @click="openItem(marketItem(row.item))"><ItemPhotos :id="row.itemId" :title="row.item.title" /></div>
-              <div class="item-body">
-                <h3>{{ row.item.title }}</h3><strong>¥{{ row.item.price }}</strong>
-                <el-button link @click="openItem(marketItem(row.item))">查看商品</el-button>
+      <section v-else-if="page === 'favorites'" class="saved-layout">
+        <div class="saved-list">
+          <header><h2>收藏记录 <small v-if="!favoriteLoading && !favoriteError">{{ favoriteRows.length }} 件</small></h2><el-button :loading="favoriteLoading" @click="loadFavorites">刷新收藏</el-button></header>
+          <el-alert v-if="favoriteError" :title="favoriteError" type="error" :closable="false">
+            <el-button v-if="user.role === 'STUDENT' && user.verificationStatus !== 'VERIFIED'" link @click="navigate('profile')">查看认证进度</el-button>
+          </el-alert>
+          <p v-else-if="favoriteLoading" role="status">正在读取收藏…</p>
+          <div v-else-if="favoriteRows.length">
+            <article v-for="row in favoriteRows" :key="row.id" class="saved-row">
+              <button v-if="row.status === 'LISTED' && row.item" type="button" class="saved-photo" :aria-label="'查看' + row.item.title" @click="openItem(marketItem(row.item))"><ItemPhotos :id="row.itemId" :title="row.item.title" /></button>
+              <div v-else class="saved-photo"><ItemPhotos v-if="row.item" :id="row.itemId" :title="row.item.title" /><el-icon v-else><Goods /></el-icon></div>
+              <div class="saved-info"><h3>{{ row.item?.title || '商品暂不可查看' }}</h3>
+                <strong v-if="row.item">¥{{ row.item.price }}</strong><small v-else>{{ statusNames[row.status] || '不可用' }}</small>
+                <small>收藏于 {{ displayTime(row.createdAt) }}</small>
               </div>
-            </template>
-            <div v-else class="item-body"><h3>商品暂不可查看</h3><el-tag>{{ statusNames[row.status] || '不可用' }}</el-tag></div>
-            <div class="item-body"><small>收藏于 {{ displayTime(row.createdAt) }}</small> <el-button link :disabled="busy" @click="toggleFavorite({ id: row.itemId })">移除收藏</el-button></div>
-            <div class="item-body"><el-switch :model-value="row.priceAlerts" active-text="降价提醒" :disabled="busy || (!row.priceAlerts && !row.item)" @change="enabled => changePriceAlerts(row, enabled)" /></div>
-          </article>
+              <div class="saved-actions"><el-button v-if="row.status === 'LISTED' && row.item" plain @click="openItem(marketItem(row.item))">查看商品</el-button>
+                <el-button text :disabled="busy" @click="toggleFavorite({ id: row.itemId })">移除收藏</el-button></div>
+              <el-switch class="saved-alert" :model-value="row.priceAlerts" active-text="降价提醒" :disabled="busy || (!row.priceAlerts && !row.item)" @change="enabled => changePriceAlerts(row, enabled)" />
+            </article>
+          </div>
+          <div v-else class="saved-empty"><p>还没有收藏商品</p><el-button @click="navigate('home')">去逛一逛</el-button></div>
         </div>
-        <div v-else class="empty-state">
-          <div class="empty-icon">♡</div>
-          <h3>还没有收藏商品</h3>
-          <p>遇到喜欢的商品，点一下星标就能在这里找到</p>
-          <el-button type="primary" @click="navigate('home')">去逛一逛</el-button>
-        </div>
-      </template>
+        <RestockSubscriptions v-if="canReadTrades" class="saved-subscriptions" :key="user.id" :editable="canStartTrade" :categories="categoryRows" @expired="reportError" />
+      </section>
 
+      <MemberReviews v-else-if="page === 'member'" :key="route.params.id" :member-id="route.params.id" @expired="reportError" />
       <TradeTodos v-else-if="page === 'todos'" :key="user.id" :can-publish="canStartTrade" @order="openTodoOrder" @edit="openEditItem" @item="openOwnItem" @expired="reportError" />
       <WantedBoard @chat="openConversation" v-else-if="page === 'wanted'" :key="user.id" :can-publish="canStartTrade" @expired="reportError" />
       <MarketEditor
@@ -1408,11 +1410,11 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           </div>
           <div>
             <dt>买家</dt>
-            <dd>{{ selectedOrder.buyer }}</dd>
+            <dd><router-link class="member-link" :to="{ name: 'member', params: { id: selectedOrder.buyerId } }">{{ selectedOrder.buyer }} · 查看评价</router-link></dd>
           </div>
           <div>
             <dt>卖家</dt>
-            <dd>{{ selectedOrder.seller }}</dd>
+            <dd><router-link class="member-link" :to="{ name: 'member', params: { id: selectedOrder.sellerId } }">{{ selectedOrder.seller }} · 查看评价</router-link></dd>
           </div>
           <div>
             <dt>约定交付时间</dt>
@@ -1425,10 +1427,6 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           <div v-if="selectedOrder.remark">
             <dt>买家留言</dt>
             <dd>{{ selectedOrder.remark }}</dd>
-          </div>
-          <div>
-            <dt>线下收款</dt>
-            <dd>{{ selectedOrder.paidOffline ? '卖家已登记收款' : '尚未登记收款' }}<small v-if="selectedOrder.paidAt" class="payment-time">{{ eventTime(selectedOrder.paidAt) }}</small></dd>
           </div>
         </dl>
         <OrderActions :key="selectedOrder.id" :order="selectedOrder" :user-id="user.id" @negotiate="negotiationId = selectedOrder.id" @refresh="loadList('orders')" @busy="orderSaving = $event" @expired="reportError" />

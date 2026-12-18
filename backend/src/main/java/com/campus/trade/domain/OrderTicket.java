@@ -80,6 +80,7 @@ public class OrderTicket {
     private boolean manualReview;
     private String terminationRequester;
     private String terminationReason;
+    @Transient private boolean hasReturnRecord;
     @Transient private boolean awaitingPhysicalReturn;
     @Transient private boolean itemFrozen;
     private boolean paidOffline;

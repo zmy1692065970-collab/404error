@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound, Plus } from '@element-plus/icons-vue'
 import { api } from '../api/client'
@@ -10,6 +10,28 @@ const posts = ref([]), mine = ref(false), page = ref(1), hasMore = ref(false)
 const loading = ref(false), saving = ref(false), error = ref('')
 const formOpen = ref(false), title = ref(''), budget = ref(''), description = ref('')
 const active = ref(null), threads = ref([]), dialogError = ref(''), reading = ref(false)
+const photos = ref([]), photoError = ref(''), previewIndex = ref(null)
+function selectPhotos(event) {
+  const files = Array.from(event.target.files)
+  event.target.value = ''
+  photoError.value = ''
+  if (files.length + photos.value.length > 3) { photoError.value = '每条求购最多添加 3 张参考图'; return }
+  for (const file of files) {
+    if (!file.size || file.size > 5 * 1024 * 1024) { photoError.value = '请选择大小在 5 MB 以内的非空图片'; return }
+    if (!['image/jpeg','image/png','image/webp'].includes(file.type)) { photoError.value = '请选择 JPG、PNG 或 WebP 图片'; return }
+  }
+  photos.value.push(...files.map(file => ({ file, url: URL.createObjectURL(file) })))
+}
+function removePhoto(index) {
+  URL.revokeObjectURL(photos.value[index].url)
+  photos.value.splice(index, 1)
+  photoError.value = ''
+}
+function clearPhotos() {
+  photos.value.forEach(photo => URL.revokeObjectURL(photo.url))
+  photos.value = []; photoError.value = ''
+}
+onBeforeUnmount(clearPhotos)
 let revision = 0, replyRevision = 0
 function showError(target, cause) {
   if (cause.status === 401) emit('expired', cause)
@@ -32,14 +54,22 @@ async function publish() {
   if (saving.value) return
   saving.value = true; dialogError.value = ''
   try {
-    await api.request('/wanted', { method: 'POST', body: JSON.stringify({ title: title.value.trim(), description: description.value.trim(), budget: budget.value }) })
+    const post = JSON.stringify({ title: title.value.trim(), description: description.value.trim(), budget: budget.value })
+    let body = post
+    if (photos.value.length) {
+      body = new FormData()
+      body.append('post', new Blob([post], { type: 'application/json' }))
+      photos.value.forEach(photo => body.append('images', photo.file))
+    }
+    await api.request('/wanted', { method: 'POST', body })
+    clearPhotos()
     title.value = description.value = budget.value = ''; formOpen.value = false
     filter(true); ElMessage.success('求购已发布')
   } catch (e) { showError(dialogError, e) } finally { saving.value = false }
 }
 async function inspect(post) {
   const token = ++replyRevision
-  active.value = post; dialogError.value = ''; reading.value = true
+  previewIndex.value = null; active.value = post; dialogError.value = ''; reading.value = true
   threads.value = []
   try {
     const conversations = await api.request('/wanted/' + post.id + '/consultations')
@@ -81,6 +111,9 @@ onMounted(load)
         </header>
         <h2>{{ post.title }}</h2>
         <p v-if="post.description" class="excerpt">{{ post.description }}</p>
+        <button v-if="post.imageUrls?.length" class="cover" type="button" :aria-label="'查看' + post.title + '的参考图'" @click="inspect(post)">
+          <img :src="post.imageUrls[0]" alt="" loading="lazy" /><span>{{ post.imageUrls.length }} 张参考图</span>
+        </button>
         <footer class="card-foot">
           <span class="budget"><small>预算</small><strong><i>¥</i>{{ post.budget }}</strong></span>
           <button class="reply-link" @click="inspect(post)"><el-icon><ChatDotRound /></el-icon>{{ post.mine || post.closed || !canPublish ? '查看回应' : '查看与回应' }}<span>{{ post.replyCount }}</span></button>
@@ -93,6 +126,15 @@ onMounted(load)
       <form class="wanted-form" @submit.prevent="publish"><label>想找什么<input required maxlength="60" v-model="title" placeholder="例如：高等数学同济第七版" /></label>
         <label>预算（元）<input required type="number" min="0.01" max="99999999.99" step="0.01" v-model="budget" /></label>
         <label>补充要求（选填）<textarea rows="3" maxlength="500" v-model="description" placeholder="版本、成色或方便见面的地点" /></label>
+        <div class="photo-field">
+          <label>参考图片（选填）<small>最多 3 张，每张不超过 5 MB，支持 JPG、PNG、WebP。</small>
+            <input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="saving || photos.length >= 3" @change="selectPhotos" />
+          </label>
+          <div v-if="photos.length" class="photo-strip"><div v-for="(photo, index) in photos" :key="photo.url" class="draft-photo">
+            <img :src="photo.url" :alt="'参考图 ' + (index + 1)" /><button type="button" :disabled="saving" :aria-label="'移除第 ' + (index + 1) + ' 张参考图'" @click="removePhoto(index)">×</button>
+          </div></div>
+          <p v-if="photoError" role="alert">{{ photoError }}</p>
+        </div>
         <p v-if="dialogError" role="alert">{{ dialogError }}</p><el-button type="primary" native-type="submit" :loading="saving">发布求购</el-button></form>
     </el-dialog>
     <el-dialog :model-value="!!active" class="wanted-dialog" :title="active?.title" width="min(540px, 94vw)" :before-close="done => !saving && done()" @update:model-value="active = null; replyRevision++">
@@ -101,6 +143,10 @@ onMounted(load)
           <div class="summary-meta"><span>{{ active.nickname }} · {{ active.createdAt?.slice(0,10) }}</span><strong>预算 ¥{{ active.budget }}</strong></div>
           <p v-if="active.description">{{ active.description }}</p>
         </div>
+        <div v-if="active.imageUrls?.length" class="photo-strip detail-photos" aria-label="求购参考图">
+          <button v-for="(url, index) in active.imageUrls" :key="index" type="button" :aria-label="'放大第 ' + (index + 1) + ' 张参考图'" @click="previewIndex = index"><img :src="url" alt="" /></button>
+        </div>
+        <el-image-viewer v-if="previewIndex !== null" :url-list="active.imageUrls" :initial-index="previewIndex" teleported @close="previewIndex = null" />
         <p v-if="reading">正在读取回应…</p>
         <p v-if="dialogError" role="alert">{{ dialogError }} <el-button @click="inspect(active)">重新读取</el-button></p>
         <template v-if="!reading && !dialogError">
@@ -155,6 +201,15 @@ onMounted(load)
 .wanted-form, .wanted-form label { display: grid; gap: 7px; }
 .wanted-form { gap: 16px; margin: 16px 0 0; }
 .wanted-form input, .wanted-form textarea, .wanted-form select { padding: 10px 12px; border-radius: 8px; border: 1px solid #afbeb4; color: inherit; font: inherit; width: 100%; box-sizing: border-box; }
+.cover { position: relative; align-self: flex-start; margin-top: 12px; padding: 0; border: 0; border-radius: 10px; overflow: hidden; cursor: pointer; }
+.cover img { display: block; width: 140px; height: 92px; object-fit: cover; }
+.cover span { position: absolute; right: 5px; bottom: 5px; padding: 2px 6px; border-radius: 5px; color: #fff; background: #17372be6; font-size: 11px; }
+.photo-field small { color: #52635a; font-size: 12px; }
+.photo-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.photo-strip img { display: block; width: 76px; height: 76px; border-radius: 8px; object-fit: cover; }
+.draft-photo { position: relative; }
+.draft-photo button { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: #17372bea; color: white; cursor: pointer; }
+.detail-photos button { padding: 0; border: 0; border-radius: 8px; cursor: zoom-in; }
 .wanted-form textarea { resize: vertical; }
 :global(.el-dialog.wanted-dialog) { border-radius: 18px; padding: 24px; max-width: calc(100vw - 24px); }
 @media (max-width: 540px) { .wanted-card { padding: 16px; } .wanted-grid { gap: 12px; } }

@@ -2,12 +2,14 @@
 import { ref, watch } from 'vue'
 import { api } from '../api/client'
 import PriceOffers from './PriceOffers.vue'
+import { nextMeetingMinute } from '../data/meetingTime'
 
 const props = defineProps({ item: Object, userId: String, canAct: Boolean })
 const emit = defineEmits(['created', 'close', 'expired'])
 const draftKey = JSON.stringify(['order-appointment', props.userId, props.item.id])
 const draft = JSON.parse(sessionStorage.getItem(draftKey) || '{}')
 const time = ref(draft.agreedDeliveryTime || '')
+const earliestMeeting = ref(nextMeetingMinute())
 const place = ref(draft.agreedDeliveryPlace || '')
 const remark = ref(draft.remark || '')
 const busy = ref(false)
@@ -35,6 +37,11 @@ watch(mode, value => { if (value === 'reserve') loadQuote() }, { immediate: true
 
 async function submit() {
   if (busy.value || !props.canAct || checkoutPrice.value == null) return
+  earliestMeeting.value = nextMeetingMinute()
+  if (time.value && time.value < earliestMeeting.value) {
+    error.value = '期望交付时间已过，请重新选择'
+    return
+  }
   const body = {
     itemId: props.item.id,
     expectedPrice: checkoutPrice.value,
@@ -75,7 +82,7 @@ async function submit() {
           <fieldset :disabled="busy">
             <div class="purchase-quote" aria-live="polite">预约价格 <strong v-if="checkoutPrice != null">¥{{ checkoutPrice.toLocaleString() }}</strong><span v-else>{{ quoteError ? '暂未获取' : '读取中…' }}</span></div>
             <p v-if="quoteError" role="alert" class="trade-error">{{ quoteError }} <el-button link @click="loadQuote">重试</el-button></p>
-            <label>期望交付时间（选填）<input v-model="time" type="datetime-local" /></label>
+            <label>期望交付时间（选填）<input v-model="time" type="datetime-local" :min="earliestMeeting" @focus="earliestMeeting = nextMeetingMinute()" /></label>
             <label
               >期望交付地点（选填）<input
                 v-model.trim="place"

@@ -20,8 +20,6 @@ import java.util.*;
 public class OrderService {
     private static final org.slf4j.Logger log =
             org.slf4j.LoggerFactory.getLogger(OrderService.class);
-    private static final Set<OrderStatus> PAYMENT_RECORDABLE = EnumSet.of(
-            OrderStatus.PENDING_SELLER_CONFIRM, OrderStatus.PENDING_HANDOVER, OrderStatus.COMPLETED);
     private final StateHistory history;
     private final com.campus.trade.notify.OutboxWriter notices;
     private final RestorationService restoration;
@@ -94,6 +92,7 @@ public class OrderService {
         order.setPrice(price);
         order.setRemark(request.remark());
         order.setDeliveryMethod(item.getDeliveryMethod());
+        if (request.agreedDeliveryTime() != null) requireFutureMeeting(request.agreedDeliveryTime());
         order.setAgreedDeliveryTime(request.agreedDeliveryTime());
         order.setAgreedDeliveryPlace(request.agreedDeliveryPlace());
         order = orders.saveAndFlush(order);
@@ -117,6 +116,10 @@ public class OrderService {
             participantIds.add(order.getSellerId());
             byId.put(order.getId(), order);
         }
+        new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(db)
+                .queryForList("SELECT order_id FROM return_request WHERE order_id IN (:ids)",
+                        Map.of("ids", byId.keySet()), String.class)
+                .forEach(id -> byId.get(id).setHasReturnRecord(true));
         loadTradeEvents(byId);
         var participants = users.publicProfiles(participantIds);
         handovers
@@ -204,8 +207,6 @@ public class OrderService {
             }
             default -> {}
         }
-        if (seller && !order.isPaidOffline() && canRecordPayment(order))
-            result.add("MARK_PAID");
         return result;
     }
 
@@ -232,6 +233,7 @@ public class OrderService {
         if (time == null || place == null || place.isBlank()) {
             throw BusinessError.input("请确定交付时间和地点后再接受订单");
         }
+        requireFutureMeeting(time);
         if (orders.accept(id, time, place) != 1) throw BusinessError.conflict("订单已不在待卖家确认状态");
         history.record("ORDER", id, "PENDING_SELLER_CONFIRM", "PENDING_HANDOVER", user, "卖家接受订单");
         return get(id);
@@ -369,38 +371,26 @@ public class OrderService {
         var method = order.getDeliveryMethod();
         if (request.deliveryMethod() != null && request.deliveryMethod() != method)
             throw BusinessError.input("请按订单约定的方式登记交付");
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime actual = request.actualDeliveryTime() == null ? now : request.actualDeliveryTime();
+        if (actual.isAfter(now)) throw BusinessError.input("实际交付时间不能晚于当前时间");
+        if (actual.isBefore(order.getCreatedAt())) throw BusinessError.input("实际交付时间不能早于下单时间");
+        LocalDateTime acceptedAt = db.queryForObject("""
+                SELECT MAX(created_at) FROM state_transition_log WHERE entity_id=? AND entity_type='ORDER'
+                  AND previous_state='PENDING_SELLER_CONFIRM' AND next_state='PENDING_HANDOVER'
+                """, LocalDateTime.class, id);
+        if (acceptedAt != null && actual.isBefore(acceptedAt)) throw BusinessError.input("实际交付时间不能早于接单时间");
         if (method == DeliveryMethod.IN_PERSON) checkHandoverCode(order, request.confirmationCode());
         HandoverRecord record =
                 handovers.saveAndFlush(
                         new HandoverRecord(
-                                id, request.actualDeliveryTime(), request.deliveryPlace(), method));
+                                id, actual, request.deliveryPlace(), method));
         evidence.attach(id, request.evidenceIds());
         order.invalidateHandoverCode();
         if (order.getReschedule() != null) recordReschedule(order, user, "PROPOSAL_CLOSED", "已登记交付，改期提议结束");
         order.setReschedule(null);
         history.record("HANDOVER", id, null, "RECORDED", user, "卖家登记交付");
         return record;
-    }
-
-    private boolean canRecordPayment(OrderTicket order) {
-        return PAYMENT_RECORDABLE.contains(order.getStatus())
-                && !(order.getStatus() == OrderStatus.PENDING_HANDOVER && order.getTerminationRequester() != null);
-    }
-
-    @Transactional
-    public OrderTicket markPaid(String user, String id) {
-        OrderTicket order = locked(id);
-        requireSeller(user, order);
-        if (!canRecordPayment(order)) {
-            if (order.getStatus() == OrderStatus.PENDING_HANDOVER)
-                throw BusinessError.conflict("正在协商取消订单，暂时无法登记收款");
-            throw BusinessError.rule("当前订单不能登记线下收款");
-        }
-        if (!order.isPaidOffline()) {
-            order.setPaidOffline(true);
-            history.record("OFFLINE_PAYMENT", id, null, "RECORDED", user, "卖家登记线下已收款");
-        }
-        return order;
     }
 
     @Transactional
@@ -466,7 +456,7 @@ public class OrderService {
         var time = request.agreedDeliveryTime();
         var place = request.agreedDeliveryPlace();
         if (time == null || place == null || place.isBlank()) throw BusinessError.input("请填写交付时间和地点");
-        if (!time.isAfter(LocalDateTime.now())) throw BusinessError.input("请选择将来的交付时间");
+        requireFutureMeeting(time);
         if (time.equals(order.getAgreedDeliveryTime()) && place.trim().equals(order.getAgreedDeliveryPlace()))
             throw BusinessError.input("请修改交付时间或地点");
         order.setReschedule(new OrderTicket.Reschedule(UUID.randomUUID().toString(), actor, time, place.trim()));
@@ -645,6 +635,10 @@ public class OrderService {
                 && completed != null
                 && !now.isBefore(completed)
                 && now.isBefore(completed.plusDays(reviewDays));
+    }
+
+    private void requireFutureMeeting(LocalDateTime time) {
+        if (!time.isAfter(LocalDateTime.now())) throw BusinessError.input("约定交付时间已过，请选择将来的时间");
     }
 
     private void requireSeller(String user, OrderTicket order) {

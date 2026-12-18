@@ -14,10 +14,10 @@ import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 
 /** 只信任实际可解码的像素内容，忽略客户端文件名与声明的 MIME。 */
-record ImageContent(byte[] bytes, String type, String digest) {
+public record ImageContent(byte[] bytes, String type, String digest) {
     private static final int MAX_BYTES = 5 * 1024 * 1024;
 
-    static ImageContent read(MultipartFile file) {
+    public static ImageContent read(MultipartFile file) {
         if (file.isEmpty() || file.getSize() > MAX_BYTES)
             throw BusinessError.invalidUpload("图片大小须在 5 MB 以内");
         try {

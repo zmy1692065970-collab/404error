@@ -42,6 +42,7 @@ class GovernanceTests {
 
     @Autowired ReportService reportService;
     @Autowired GovernanceMaintenanceJob maintenance;
+    @Autowired com.campus.trade.notify.NotificationDispatcher dispatcher;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired ItemRepository items;
@@ -278,6 +279,29 @@ class GovernanceTests {
                                 .header("Authorization", auditor.header()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("VERIFYING"));
+    }
+
+    @Test
+    void onlyReporterCanOpenDismissalDetailsFromTheirNotice() throws Exception {
+        Session seller = verifiedStudent("20269741"), reporter = verifiedStudent("20269742"), admin = admin();
+        String id = createReport(reporter, listedItem(seller.userId()), "FALSE_INFO");
+        reportService.claim(id, admin.userId());
+        String reason = "已核对商品实拍图与描述，二者标注的型号一致。";
+        reportService.dismiss(id, admin.userId(), reason);
+        var events = db.queryForList("SELECT id FROM event_outbox WHERE aggregate_id=? AND event_type='REPORT_DISMISSED'", String.class, id);
+        assertEquals(2, events.size());
+        for (String event : events) dispatcher.dispatchOne(event, LocalDateTime.now().plusSeconds(1));
+        for (Session viewer : List.of(reporter, seller)) {
+            String json = mvc.perform(get("/api/notifications").header("Authorization", viewer.header()))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            var matching = mapper.readTree(json).at("/data/items").findParents("templateCode").stream()
+                    .filter(n -> id.equals(n.path("refId").asText()) && "REPORT_DISMISSED".equals(n.path("templateCode").asText()))
+                    .findFirst().orElseThrow();
+            assertEquals(viewer.equals(reporter), matching.required("canViewReport").asBoolean());
+        }
+        mvc.perform(get("/api/reports/" + id).header("Authorization", reporter.header()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.resolutionReason").value(reason));
+        mvc.perform(get("/api/reports/" + id).header("Authorization", seller.header())).andExpect(status().isForbidden());
     }
 
     @Test

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { request } from './demo-api.mjs'
 
 // 使用两位演示学生，让同一块求购板既有本人发布，也有可以回应的帖子。
@@ -11,13 +12,13 @@ const samples = [
   { owner: '小林', title: '求《数据结构》C 语言版', budget: 28, description: '配合下学期的课预习，有划线没关系，希望树和图两章内页齐全。' },
   { owner: '小周', title: '求一只容量 20L 左右的双肩包', budget: 55, description: '平时从宿舍背电脑去图书馆，希望有独立电脑隔层，拉链顺畅。' },
   { owner: '小林', title: '收一辆通勤自行车', budget: 260, description: '南门到教学楼代步，普通车就行，希望刹车灵敏，可以在操场旁试骑。' },
-  { owner: '小周', title: '求 42 码跑步鞋', budget: 150, description: '体育课跑步用，鞋底纹路清楚、后跟没有磨偏即可，想先试尺码。', recommend: ['迪卡侬跑步鞋 42码'] },
+  { owner: '小周', title: '求 42 码跑步鞋', budget: 150, description: '想找图里这种低帮系带跑鞋，平时上体育课穿，颜色不限。请发一下鞋舌尺码标和后跟鞋底的近照，合适的话想先试穿 42 码。', photos: ['running-shoe.jpg'], recommend: ['迪卡侬跑步鞋 42码'] },
   { owner: '小林', title: '想找一台科学计算器', budget: 45, description: '实验课做统计用，要能算标准差，不需要可编程功能。' },
   { owner: '小周', title: '求适合床头看书的阅读灯', budget: 40, description: '晚上读书用，希望亮度可调，能在宿舍楼下试亮再收。', recommend: ['【工作台测试】可调光阅读灯'] },
   { owner: '小林', title: '求可放进衣柜的收纳箱', budget: 20, description: '希望宽度不超过 35 厘米，有盖子。可以自己去宿舍区取。' },
-  { owner: '小周', title: '求一副图书馆自习用的降噪耳机', budget: 1050, description: '优先头戴式，耳罩完好。想试听降噪效果，也想确认转轴没有松动。', recommend: ['索尼 WH-1000XM4 降噪耳机'] },
+  { owner: '小周', title: '求一副图书馆自习用的降噪耳机', budget: 1050, description: '想收图里这种包耳式耳机，自习久戴也舒服。颜色不限，希望耳罩没有掉皮、转轴能正常折叠；可以在图书馆门口试听降噪。', photos: ['headphones.jpg'], recommend: ['索尼 WH-1000XM4 降噪耳机'] },
   { owner: '小林', title: '收一个乒乓球拍套装', budget: 50, description: '两个人课后打球，想收一对横拍，胶皮贴合就行，带球更好。' },
-  { owner: '小周', title: '求一个能装下 A3 图纸的画筒', budget: 25, description: '制图作业往返教室怕压皱，希望有背带，筒盖能扣紧。' },
+  { owner: '小周', title: '求一个能装下 A3 图纸的画筒', budget: 25, description: '想找参考图里这种带背带的画筒。筒内可用长度希望至少 45 厘米，能放下卷好的 A3 图纸。第二张标了我想看的筒盖和带扣，方便的话请拍这两处。', photos: ['drawing-tube.jpg', 'drawing-tube-cap.jpg'] },
   { owner: '小林', title: '想收一把谱架', budget: 38, description: '排练室练吉他用，希望能调高低，夹子能固定住翻开的谱子。' },
   { owner: '小周', title: '求同济版高数教材', budget: 30, description: '想找一本配合老师板书复习的高数书，优先第七版。接受少量笔记，请推荐时说明版本。', recommend: ['高等数学同济第七版', '高等数学教材'] },
 ]
@@ -47,7 +48,17 @@ for (const sample of samples) {
   }
   if (!post) {
     const { title, description, budget } = sample
-    post = await request('/wanted', 'POST', token, { title, description, budget })
+    let body = { title, description, budget }
+    if (sample.photos) {
+      const upload = new FormData()
+      upload.append('post', new Blob([JSON.stringify(body)], { type: 'application/json' }))
+      for (const name of sample.photos) {
+        const bytes = await readFile(new URL('./fixtures/wanted/' + name, import.meta.url))
+        upload.append('images', new Blob([bytes], { type: 'image/jpeg' }), name)
+      }
+      body = upload
+    }
+    post = await request('/wanted', 'POST', token, body)
     created++
   }
   if (post.closed) continue

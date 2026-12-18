@@ -319,7 +319,7 @@ public final class NotificationTemplates
     {
         String title = "你的举报已核实：未构成违规";
         String content = "你提交的关于" + target + "的举报（类型：" + safe(report.getReportType())
-                + "）已核实，事实与证据不足以认定违规，举报单已驳回。感谢你参与校园治理。";
+                + "）已核实，举报单已驳回。请查看举报详情，了解本次核实的具体理由。";
         return new NotificationDraft(NotificationDraft.key(REPORT_DISMISSED, report.getId(), reporterId, null),
                 REPORT_DISMISSED, "SMRP-01-ST-29", "REPORT", report.getId(), reporterId, title, content,
                 "reportId=" + report.getId());
