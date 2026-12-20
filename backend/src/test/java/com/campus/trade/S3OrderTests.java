@@ -265,7 +265,8 @@ class S3OrderTests {
         assertEquals(409, request(buyer, POST, path + "/handover-code", null, null).getStatusCode().value());
         var refreshed = success(request(seller, GET, "", null, null)).get(0);
         assertFalse(refreshed.required("paidOffline").asBoolean());
-        assertEquals(1, refreshed.required("tradeEvents").size());
+        assertEquals(3, refreshed.required("tradeEvents").size());
+        assertFalse(refreshed.required("hasHandoverEvidence").asBoolean());
         assertEquals(0, count("SELECT COUNT(*) FROM handover_record WHERE order_id=?", id));
         var sellerActions = success(request(seller, GET, "", null, null)).get(0).required("allowedActions");
         assertFalse(sellerActions.toString().contains("HANDOVER"));
@@ -305,6 +306,24 @@ class S3OrderTests {
         var resumed = success(request(buyer, GET, "", null, null)).get(0).required("allowedActions");
         assertTrue(resumed.toString().contains("COMPLETE"));
         assertTrue(resumed.toString().contains("RETURN"));
+    }
+
+    @Test
+    void postDeliveryNegotiationBlocksReceiptAndReturnUntilWithdrawn() {
+        Actor seller = actor("Seller"), buyer = actor("Buyer");
+        String id = acceptedOrder(seller, buyer, listed(seller)), path = "/" + id;
+        delivered(id);
+        var reason = Map.of("reason", "协商退回");
+        success(request(seller, POST, path + "/termination", null, reason));
+        var view = success(request(buyer, GET, "", null, null)).get(0);
+        assertFalse(view.required("hasHandoverEvidence").asBoolean());
+        assertEquals("[\"AGREE_TERMINATION\"]", view.required("allowedActions").toString());
+        assertEquals(409, request(buyer, POST, path + "/complete", key(), null).getStatusCode().value());
+        assertEquals(409, request(buyer, POST, path + "/returns", null, reason).getStatusCode().value());
+        success(request(seller, POST, path + "/termination/withdraw", null, null));
+        var actions = success(request(buyer, GET, "", null, null)).get(0).required("allowedActions").toString();
+        assertTrue(actions.contains("COMPLETE") && actions.contains("RETURN"));
+        success(request(buyer, POST, path + "/returns", null, reason));
     }
 
     @Test
@@ -395,10 +414,12 @@ class S3OrderTests {
         assertEquals(old.required("agreedDeliveryTime"), rejected.required("agreedDeliveryTime"));
         assertEquals(old.required("agreedDeliveryPlace"), rejected.required("agreedDeliveryPlace"));
         var trail = success(request(buyer, GET, "", null, null)).get(0).required("tradeEvents");
-        assertEquals("PROPOSAL_SENT", trail.get(0).required("action").asText());
-        assertEquals("PROPOSAL_DECLINED", trail.get(1).required("action").asText());
-        assertEquals(seller.id(), trail.get(1).required("actorId").asText());
-        assertTrue(trail.get(1).required("detail").asText().contains("南门"));
+        assertEquals("PENDING_SELLER_CONFIRM", trail.get(0).required("action").asText());
+        assertEquals("PENDING_HANDOVER", trail.get(1).required("action").asText());
+        assertEquals("PROPOSAL_SENT", trail.get(2).required("action").asText());
+        assertEquals("PROPOSAL_DECLINED", trail.get(3).required("action").asText());
+        assertEquals(seller.id(), trail.get(3).required("actorId").asText());
+        assertTrue(trail.get(3).required("detail").asText().contains("南门"));
         assertEquals(1, count("SELECT count(*) FROM event_outbox WHERE recipient_id=? AND event_type='PROPOSAL_DECLINED'", buyer.id()));
         var second = success(request(seller, POST, path, null, proposal)).required("reschedule");
         assertEquals(409, request(buyer, POST, path + "/" + first + "/accept", null, null).getStatusCode().value());
@@ -451,10 +472,10 @@ class S3OrderTests {
             assertEquals(seller.id(), order.required("terminationRequester").asText());
             assertEquals("时间冲突", order.required("terminationReason").asText());
             var events = order.required("tradeEvents");
-            assertEquals(2, events.size());
-            assertEquals("PAID", events.get(0).required("action").asText());
-            assertEquals("REQUESTED", events.get(1).required("action").asText());
-            for (var event : events) {
+            assertEquals(4, events.size());
+            assertEquals("PAID", events.get(2).required("action").asText());
+            assertEquals("REQUESTED", events.get(3).required("action").asText());
+            for (var event : List.of(events.get(2), events.get(3))) {
                 assertEquals(seller.id(), event.required("actorId").asText());
                 assertFalse(event.required("recordedAt").asText().isBlank());
             }
@@ -479,10 +500,10 @@ class S3OrderTests {
             var order = success(request(party, GET, "", null, null)).get(0);
             assertEquals(withdrawn ? "PENDING_HANDOVER" : "CANCELLED", order.required("status").asText());
             var events = order.required("tradeEvents");
-            assertEquals(2, events.size());
-            assertEquals("REQUESTED", events.get(0).required("action").asText());
-            assertEquals(withdrawn ? "WITHDRAWN" : "AGREED", events.get(1).required("action").asText());
-            assertEquals(withdrawn ? buyer.id() : seller.id(), events.get(1).required("actorId").asText());
+            assertEquals(4, events.size());
+            assertEquals("REQUESTED", events.get(2).required("action").asText());
+            assertEquals(withdrawn ? "WITHDRAWN" : "AGREED", events.get(3).required("action").asText());
+            assertEquals(withdrawn ? buyer.id() : seller.id(), events.get(3).required("actorId").asText());
         }
         assertEquals(withdrawn ? ItemStatus.RESERVED : ItemStatus.LISTED, items.findById(item).orElseThrow().getStatus());
     }
@@ -498,8 +519,8 @@ class S3OrderTests {
             var order = success(request(party, GET, "", null, null)).get(0);
             assertEquals("CANCELLED", order.required("status").asText());
             var events = order.required("tradeEvents");
-            assertEquals(2, events.size());
-            assertEquals("AGREED", events.get(1).required("action").asText());
+            assertEquals(4, events.size());
+            assertEquals("AGREED", events.get(3).required("action").asText());
         }
         assertEquals(1, count("SELECT count(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id=? AND previous_state='RESERVED' AND next_state='LISTED'", item));
     }

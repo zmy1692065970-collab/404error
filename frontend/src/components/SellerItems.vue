@@ -105,7 +105,7 @@ const visible = computed(() => {
 const salesOrders = computed(() => orders.value.filter((order) => order.sellerId === props.user?.id))
 const afterSales = computed(() =>
   salesOrders.value.filter((order) =>
-    (order.allowedActions || []).some((action) => returnActions.includes(action)),
+    order.status === 'DISPUTED' || (order.allowedActions || []).some((action) => returnActions.includes(action)),
   ),
 )
 // 退款不是平台代收代付：这里处理的是“退货 + 订单取消”，金额与交付记录都在订单详情里。
@@ -276,7 +276,7 @@ async function handleReturn(order, action) {
       <div>
         <span class="eyebrow">SELLER CONSOLE</span>
         <h2>我的商品</h2>
-        <p class="muted">发布后的商品都在这里：改价、上下架、提交审核；买家申请退货时，在下方「售后待处理」处理。</p>
+        <p class="muted">发布后的商品都在这里：改价、上下架、提交审核；买家申请退货时，在下方「售后跟进」处理。</p>
       </div>
       <el-button :loading="loading" @click="load">刷新</el-button>
     </div>
@@ -288,14 +288,14 @@ async function handleReturn(order, action) {
       <div class="seller-stat"><b>{{ counts.ACTIVE || 0 }}</b><span>在售 / 预订</span></div>
       <div class="seller-stat"><b>{{ counts.PENDING || 0 }}</b><span>待审核</span></div>
       <div class="seller-stat"><b>{{ counts.SOLD || 0 }}</b><span>已售出</span></div>
-      <div class="seller-stat"><b>{{ pendingRefundCount }}</b><span>售后待处理</span></div>
+      <div class="seller-stat"><b>{{ pendingRefundCount }}</b><span>售后跟进</span></div>
     </div>
 
     <section class="form-card after-sales-card">
       <div class="split-title">
         <div>
           <span class="eyebrow">AFTER SALES</span>
-          <h3>售后待处理<template v-if="pendingRefundCount"> · {{ pendingRefundCount }} 笔</template></h3>
+          <h3>售后跟进<template v-if="pendingRefundCount"> · {{ pendingRefundCount }} 笔</template></h3>
         </div>
       </div>
       <div v-if="!afterSales.length" class="empty-state compact">当前没有需要处理的退货或退款。买家申请退货后会出现在这里。</div>

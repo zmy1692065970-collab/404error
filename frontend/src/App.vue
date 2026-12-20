@@ -620,7 +620,8 @@ function orderProgress(order) {
   return order.statusLabel
 }
 
-const tradeEventNames = { REQUESTED: '申请取消订单', WITHDRAWN: '撤回取消申请', AGREED: '同意取消，订单已结束', PAID: '登记线下收款',
+const tradeEventNames = { PENDING_SELLER_CONFIRM: '提交订单', PENDING_HANDOVER: '接受订单', DELIVERED: '登记交付',
+  RETURNING: '申请退货', DISPUTED: '拒绝退货，转入纠纷裁决', COMPLETED: '完成交易', CANCELLED: '取消订单', RETURN_RECEIVED: '确认收到退回实物', REQUESTED: '申请取消订单', WITHDRAWN: '撤回取消申请', AGREED: '同意取消，订单已结束', PAID: '登记线下收款',
   PROPOSAL_SENT: '提出改期', PROPOSAL_ACCEPTED: '同意改期', PROPOSAL_DECLINED: '拒绝改期', PROPOSAL_CLOSED: '结束了本次改期提议' }
 const eventTime = value => value?.replace('T', ' ').slice(0, 19)
 
@@ -761,6 +762,7 @@ function marketItem(item) {
     minimumOfferPrice: item.minimumOfferPrice,
     category: categoryName(item.categoryId),
     delivery: deliveryMethods[item.deliveryMethod] || '交付方式尚未约定',
+    sellerReviewCount: item.sellerReviewCount,
     sellerRating: item.sellerReviewCount > 0 && item.sellerAverageRating != null
       ? Number(item.sellerAverageRating).toFixed(1) + ' 分 · ' + item.sellerReviewCount + ' 条评价'
       : '暂无评价',
@@ -1084,7 +1086,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
                   <small v-if="selectedItem.completedTrades != null">已完成 {{ selectedItem.completedTrades }} 笔交易</small>
                   <small>交易评价 · {{ selectedItem.sellerRating }}</small>
                   <small v-if="selectedItem.ratingBreakdown">{{ selectedItem.ratingBreakdown }}</small>
-                  <button v-if="selectedItem.sellerId" class="member-link" @click="requireLogin() && router.push({ name: 'member', params: { id: selectedItem.sellerId } })">查看评价主页 ›</button>
+                  <button v-if="selectedItem.sellerId && selectedItem.sellerReviewCount > 0" class="member-link" @click="requireLogin() && router.push({ name: 'member', params: { id: selectedItem.sellerId } })">查看评价主页 ›</button>
                 </div>
                 <el-button v-if="!user || (canStartTrade && selectedItem.sellerId !== user.id)" text :loading="startingConsultation" @click="startConsultation(selectedItem)">
                   咨询卖家
@@ -1368,7 +1370,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
       </template>
       <template v-if="negotiation">
         <div class="negotiation-summary">
-          <div><strong>{{ negotiation.title }}</strong><span class="negotiation-status">{{ negotiation.handover ? '已交付，协商取消与退货' : '交付已暂停' }}</span></div>
+          <div><strong>{{ negotiation.title }}</strong><span class="negotiation-status">{{ negotiation.handover ? '收货和退货已暂停' : '交付已暂停' }}</span></div>
           <p><span>{{ negotiation.terminationRequester === user.id ? '你的取消原因' : '对方的取消原因' }}</span>{{ negotiation.terminationReason }}</p>
         </div>
         <ConsultationInbox v-if="conversation" :key="conversation.id" :user-id="user.id" :initial="conversation" focused @expired="reportError" />
@@ -1435,7 +1437,7 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           <ol>
             <li v-for="event in selectedOrder.tradeEvents" :key="event.id">
               <time :datetime="event.recordedAt">{{ eventTime(event.recordedAt) }}</time>
-              <span>{{ event.actorId === selectedOrder.buyerId ? '买家' : '卖家' }}{{ tradeEventNames[event.action] }}</span>
+              <span>{{ event.actorId === selectedOrder.buyerId ? '买家' : event.actorId === selectedOrder.sellerId ? '卖家' : event.actorId === 'SYSTEM' || !event.actorId ? '系统' : '管理方' }}{{ tradeEventNames[event.action] }}</span>
               <p v-if="event.detail">{{ event.detail }}</p>
             </li>
           </ol>

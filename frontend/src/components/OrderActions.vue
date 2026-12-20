@@ -252,10 +252,10 @@ async function viewEvidence() {
         {{ at(order.handover.actualDeliveryTime) }} · {{ order.handover.deliveryPlace }} ·
         {{ deliveryMethods[order.handover.deliveryMethod] }}
       </p>
-      <el-button plain :loading="photoBusy" @click="viewEvidence">{{
+      <el-button v-if="order.hasHandoverEvidence" plain :loading="photoBusy" @click="viewEvidence">{{
         evidence ? '刷新交付凭证' : '查看交付凭证'
       }}</el-button>
-      <p v-if="evidence && !evidence.length">该订单未留存凭证图片</p>
+      <p v-if="!order.hasHandoverEvidence || (evidence && !evidence.length)">该订单未留存凭证图片</p>
       <div v-else-if="evidence" class="order-evidence">
         <a
           v-for="(photo, index) in evidence"
@@ -279,7 +279,7 @@ async function viewEvidence() {
       <strong>{{ issuedCode.code }}</strong>
       <span>有效至 {{ at(issuedCode.expiresAt) }}。重新生成、双方同意改期或申请取消后，旧码失效。</span>
     </div>
-    <p v-if="order.status === 'PENDING_HANDOVER' && order.handover && userId === order.sellerId">
+    <p v-if="order.status === 'PENDING_HANDOVER' && order.handover && !order.terminationRequester && userId === order.sellerId">
       交付已登记，等待买家确认收货。
     </p>
     <p v-if="order.completedAt">完成时间 · {{ at(order.completedAt) }}</p>

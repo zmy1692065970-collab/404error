@@ -120,6 +120,10 @@ public class OrderService {
                 .queryForList("SELECT order_id FROM return_request WHERE order_id IN (:ids)",
                         Map.of("ids", byId.keySet()), String.class)
                 .forEach(id -> byId.get(id).setHasReturnRecord(true));
+        new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(db)
+                .queryForList("SELECT DISTINCT order_id FROM handover_evidence WHERE attached=true AND order_id IN (:ids)",
+                        Map.of("ids", byId.keySet()), String.class)
+                .forEach(id -> byId.get(id).setHasHandoverEvidence(true));
         loadTradeEvents(byId);
         var participants = users.publicProfiles(participantIds);
         handovers
@@ -158,16 +162,19 @@ public class OrderService {
     private void loadTradeEvents(Map<String, OrderTicket> byId) {
         var query = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(db);
         query.query("""
-                SELECT id, entity_id, actor_id, created_at, CASE WHEN entity_type='RESCHEDULE' THEN reason END AS detail,
+                SELECT id, entity_id, actor_id, created_at, CASE WHEN entity_type IN ('RESCHEDULE','ORDER') THEN reason END AS detail,
                        CASE entity_type WHEN 'OFFLINE_PAYMENT' THEN 'PAID'
-                                        WHEN 'ORDER' THEN 'AGREED' ELSE next_state END AS action
+                                        WHEN 'HANDOVER' THEN 'DELIVERED'
+                                        WHEN 'PHYSICAL_RETURN' THEN 'RETURN_RECEIVED'
+                                        WHEN 'ORDER' THEN CASE WHEN previous_state='PENDING_HANDOVER' AND next_state='CANCELLED'
+                                             AND reason='双方同意终止交易' THEN 'AGREED' ELSE next_state END
+                                        ELSE next_state END AS action
                 FROM state_transition_log
                 WHERE entity_id IN (:ids) AND (
                     entity_type = 'RESCHEDULE' OR
                     (entity_type = 'TERMINATION' AND next_state IN ('REQUESTED', 'WITHDRAWN')) OR
                     (entity_type = 'OFFLINE_PAYMENT' AND next_state = 'RECORDED') OR
-                    (entity_type = 'ORDER' AND previous_state = 'PENDING_HANDOVER'
-                     AND next_state = 'CANCELLED' AND reason = '双方同意终止交易'))
+                    entity_type IN ('ORDER','HANDOVER','PHYSICAL_RETURN'))
                 ORDER BY id
                 """, Map.of("ids", byId.keySet()), rs -> {
             var order = byId.get(rs.getString("entity_id"));
