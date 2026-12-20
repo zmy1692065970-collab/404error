@@ -621,8 +621,14 @@ function orderProgress(order) {
 }
 
 const tradeEventNames = { PENDING_SELLER_CONFIRM: '提交订单', PENDING_HANDOVER: '接受订单', DELIVERED: '登记交付',
+  RETURN_ACCEPTED: '同意退货，订单已取消', DISPUTE_REVOKED: '裁决撤销交易，进入退回流程',
   RETURNING: '申请退货', DISPUTED: '拒绝退货，转入纠纷裁决', COMPLETED: '完成交易', CANCELLED: '取消订单', RETURN_RECEIVED: '确认收到退回实物', REQUESTED: '申请取消订单', WITHDRAWN: '撤回取消申请', AGREED: '同意取消，订单已结束', PAID: '登记线下收款',
   PROPOSAL_SENT: '提出改期', PROPOSAL_ACCEPTED: '同意改期', PROPOSAL_DECLINED: '拒绝改期', PROPOSAL_CLOSED: '结束了本次改期提议' }
+function eventTitle(event, order) {
+  const role = event.actorId === order.buyerId ? '买家' : event.actorId === order.sellerId ? '卖家'
+    : !event.actorId || event.actorId === 'SYSTEM' ? '系统' : '管理方'
+  return role + (tradeEventNames[event.action] || event.action)
+}
 const eventTime = value => value?.replace('T', ' ').slice(0, 19)
 
 function orderRow(record) {
@@ -1437,8 +1443,8 @@ watch(() => route.fullPath, () => { if (ready.value) activateRoute() })
           <ol>
             <li v-for="event in selectedOrder.tradeEvents" :key="event.id">
               <time :datetime="event.recordedAt">{{ eventTime(event.recordedAt) }}</time>
-              <span>{{ event.actorId === selectedOrder.buyerId ? '买家' : event.actorId === selectedOrder.sellerId ? '卖家' : event.actorId === 'SYSTEM' || !event.actorId ? '系统' : '管理方' }}{{ tradeEventNames[event.action] }}</span>
-              <p v-if="event.detail">{{ event.detail }}</p>
+              <span>{{ eventTitle(event, selectedOrder) }}</span>
+              <p v-if="event.detail && event.detail.trim() !== eventTitle(event, selectedOrder)">{{ event.detail }}</p>
             </li>
           </ol>
         </section>

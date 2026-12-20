@@ -162,12 +162,20 @@ public class OrderService {
     private void loadTradeEvents(Map<String, OrderTicket> byId) {
         var query = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(db);
         query.query("""
-                SELECT id, entity_id, actor_id, created_at, CASE WHEN entity_type IN ('RESCHEDULE','ORDER') THEN reason END AS detail,
+                SELECT id, entity_id, actor_id, created_at,
+                       CASE WHEN entity_type='RESCHEDULE' THEN reason
+                            WHEN entity_type='ORDER' AND next_state NOT IN ('PENDING_SELLER_CONFIRM','PENDING_HANDOVER')
+                                 AND NOT (previous_state='PENDING_HANDOVER' AND next_state='CANCELLED' AND reason='双方同意终止交易')
+                                 THEN reason END AS detail,
                        CASE entity_type WHEN 'OFFLINE_PAYMENT' THEN 'PAID'
                                         WHEN 'HANDOVER' THEN 'DELIVERED'
                                         WHEN 'PHYSICAL_RETURN' THEN 'RETURN_RECEIVED'
-                                        WHEN 'ORDER' THEN CASE WHEN previous_state='PENDING_HANDOVER' AND next_state='CANCELLED'
-                                             AND reason='双方同意终止交易' THEN 'AGREED' ELSE next_state END
+                                        WHEN 'ORDER' THEN CASE
+                                            WHEN previous_state='RETURNING' AND next_state='CANCELLED' THEN 'RETURN_ACCEPTED'
+                                            WHEN previous_state='DISPUTED' AND next_state='CANCELLED' THEN 'DISPUTE_REVOKED'
+                                            WHEN previous_state='PENDING_HANDOVER' AND next_state='CANCELLED'
+                                                 AND reason='双方同意终止交易' THEN 'AGREED'
+                                            ELSE next_state END
                                         ELSE next_state END AS action
                 FROM state_transition_log
                 WHERE entity_id IN (:ids) AND (

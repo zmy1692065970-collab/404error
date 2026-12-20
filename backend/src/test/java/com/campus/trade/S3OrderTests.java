@@ -374,7 +374,7 @@ class S3OrderTests {
         String id = acceptedOrder(seller, buyer, listed(seller)), path = "/" + id;
         String photo = key();
         db.update("INSERT INTO handover_evidence(id,order_id,object_key) VALUES (?,?,?)", photo, id, key());
-        var delivery = new java.util.HashMap<String,Object>(Map.of("actualDeliveryTime", LocalDateTime.now().toString(),
+        var delivery = new java.util.HashMap<String,Object>(Map.of(
                 "deliveryPlace", "Library", "evidenceIds", List.of(photo), "confirmationCode", handoverCode(buyer, path)));
         var proposal = Map.of("agreedDeliveryTime", LocalDateTime.now().plusDays(3).toString(), "agreedDeliveryPlace", "Library");
         String proposalId = success(request(seller, POST, path + "/reschedules", null, proposal)).at("/reschedule/id").asText();
@@ -416,6 +416,8 @@ class S3OrderTests {
         var trail = success(request(buyer, GET, "", null, null)).get(0).required("tradeEvents");
         assertEquals("PENDING_SELLER_CONFIRM", trail.get(0).required("action").asText());
         assertEquals("PENDING_HANDOVER", trail.get(1).required("action").asText());
+        assertFalse(trail.get(0).hasNonNull("detail"));
+        assertFalse(trail.get(1).hasNonNull("detail"));
         assertEquals("PROPOSAL_SENT", trail.get(2).required("action").asText());
         assertEquals("PROPOSAL_DECLINED", trail.get(3).required("action").asText());
         assertEquals(seller.id(), trail.get(3).required("actorId").asText());
@@ -521,6 +523,7 @@ class S3OrderTests {
             var events = order.required("tradeEvents");
             assertEquals(4, events.size());
             assertEquals("AGREED", events.get(3).required("action").asText());
+            assertFalse(events.get(3).hasNonNull("detail"));
         }
         assertEquals(1, count("SELECT count(*) FROM state_transition_log WHERE entity_type='ITEM' AND entity_id=? AND previous_state='RESERVED' AND next_state='LISTED'", item));
     }
@@ -573,7 +576,11 @@ class S3OrderTests {
         delivered(id);
         var reason = Map.of("reason","退货");
         success(request(buyer,POST,path+"/returns",null,reason));
-        success(request(seller,POST,path+"/returns/accept",null,reason));
+        success(request(seller,POST,path+"/returns/accept",null, Map.of("reason", "请送到图书馆")));
+        var events = success(request(buyer, GET, "", null, null)).get(0).required("tradeEvents");
+        var accepted = events.get(events.size() - 1);
+        assertEquals("RETURN_ACCEPTED", accepted.required("action").asText());
+        assertEquals("请送到图书馆", accepted.required("detail").asText());
         assertEquals(ItemStatus.FROZEN,items.findById(item).orElseThrow().getStatus());
         assertEquals(403,request(buyer,POST,path+"/returns/receive",null,null).getStatusCode().value());
         success(request(seller,POST,path+"/returns/receive",null,null));
@@ -608,13 +615,15 @@ class S3OrderTests {
         assertEquals(1, notices("DISPUTE_OPENED", "SMO-01-ST-23", seller.id()));
 
         // 中继投递后，通知收件箱可见（异步链路的终点）
-        relay.runRelayNow();
-        assertTrue(count(
-                "SELECT COUNT(*) FROM notification WHERE template_code='PHYSICAL_RETURN_RECEIVED' AND recipient_id=?",
-                buyer.id()) >= 1);
-        assertTrue(count(
-                "SELECT COUNT(*) FROM notification WHERE template_code='DISPUTE_OPENED' AND recipient_id=?",
-                seller.id()) >= 1);
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10)).untilAsserted(() -> {
+            relay.runRelayNow();
+            assertTrue(count(
+                    "SELECT COUNT(*) FROM notification WHERE template_code='PHYSICAL_RETURN_RECEIVED' AND recipient_id=?",
+                    buyer.id()) >= 1);
+            assertTrue(count(
+                    "SELECT COUNT(*) FROM notification WHERE template_code='DISPUTE_OPENED' AND recipient_id=?",
+                    seller.id()) >= 1);
+        });
     }
 
     private int notices(String eventType, String transitionCode, String recipient) {
@@ -646,6 +655,10 @@ class S3OrderTests {
         headers.setBearerAuth(jwt.token(admin));
         success(http.exchange("/api/admin/disputes/"+id+"/decision",POST,
                 new HttpEntity<>(Map.of("decision","REVOKE","reason","复核证据后撤销"),headers),JsonNode.class));
+        var events = success(request(buyer, GET, "", null, null)).get(0).required("tradeEvents");
+        var decision = events.get(events.size() - 1);
+        assertEquals("DISPUTE_REVOKED", decision.required("action").asText());
+        assertEquals("复核证据后撤销", decision.required("detail").asText());
         success(request(seller,POST,path+"/returns/receive",null,null));
         assertEquals(ItemStatus.FROZEN,items.findById(item).orElseThrow().getStatus());
         assertEquals("REVOKE",success(request(buyer,GET,path+"/returns",null,null)).get(0).required("decision").asText());
